@@ -3,12 +3,12 @@
 import type { ClientModule, JsonValue } from 'claude-code'
 
 type Run = [string, number]
-type Style = [string | null, boolean, boolean, boolean]
+type Style = [string | null, boolean, boolean, boolean, string?] // the last is a file link's href
 export type TuiFrame = { styles: Style[]; lines: Run[][] } | null
 type Local = { size: string; listening: true }
 
 const Tui: ClientModule<JsonValue, Local> = (props, surface) => {
-  const { Box, Text } = surface.elements
+  const { Box, Text, Link } = surface.elements
   const frame = props as TuiFrame
   const size = `${surface.columns}x${surface.rows}`
   if (!surface.state) {
@@ -20,7 +20,7 @@ const Tui: ClientModule<JsonValue, Local> = (props, surface) => {
         const now = Date.now()
         const isDouble = now - last.at < 450 && p.y === last.y && Math.abs(p.x - last.x) <= 2
         last = { at: now, x: p.x, y: p.y }
-        // double-click, or Ctrl/Alt+click (the pane never sees Cmd), opens the file under the pointer
+        // double-click, or Ctrl/Alt+click, opens the file under the pointer; Cmd+click is the terminal's, on the Link
         if (isDouble || p.ctrl || p.alt) surface.post({ open: [p.x, p.y] })
         else surface.post({ click: [p.x, p.y] })
       }
@@ -44,12 +44,14 @@ const Tui: ClientModule<JsonValue, Local> = (props, surface) => {
       {frame.lines.map(runs => (
         <Text wrap="truncate-end">
           {runs.map(([text, id]) => {
-            const [color, bold, dim, inverse] = frame.styles[id] ?? [null, false, false, false]
-            return (
+            const [color, bold, dim, inverse, href] = frame.styles[id] ?? [null, false, false, false]
+            const run = (
               <Text color={color ?? undefined} bold={bold} dimColor={dim} inverse={inverse}>
                 {text}
               </Text>
             )
+            // an OSC 8 span: Cmd+click opens the file in the editor, as in the standalone TUI
+            return href ? <Link href={href}>{run}</Link> : run
           })}
         </Text>
       ))}

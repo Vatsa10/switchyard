@@ -484,3 +484,11 @@ test('worktree groups: live work first, then the most recent', () => {
   const order = sy.orderGroups([g('old main', 'yours', 100), g('done wt', 'done', 300), g('live wt', 'running', 50), g('recent', 'idle', 200)]).map((x) => x[0].title);
   assert.deepEqual(order, ['live wt', 'done wt', 'recent', 'old main']);
 });
+
+test('serve frames carry file links, so the pane can draw them for Cmd+click', () => {
+  const l = `a ${sy.link('b.js', '/r/b.js')} c`;
+  const f = sy.toRuns([l]);
+  const linked = f.lines[0].find(([, id]) => f.styles[id][4]);
+  assert.deepEqual([linked[0], f.styles[linked[1]][4]], ['b.js', sy.editorUrl('/r/b.js')]);
+  assert.equal(f.lines[0].map(([t]) => t).join(''), 'a b.js c');
+});

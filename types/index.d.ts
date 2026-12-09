@@ -29,7 +29,7 @@ export type SwitchyardLive = {
 };
 export type SwitchyardMerge = { path: string; branch: string; ahead: number };
 export type SwitchyardChatTarget = { sessionId: string; agentId: string | null; title: string } | null;
-export type SwitchyardTuiFrame = { styles: [string | null, boolean, boolean, boolean][]; lines: [string, number][][] } | null;
+export type SwitchyardTuiFrame = { styles: [string | null, boolean, boolean, boolean, string?][]; lines: [string, number][][] } | null;
 
 declare module 'claude-code' {
   interface PluginState {

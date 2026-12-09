@@ -11,7 +11,7 @@
 - An agent's chat shows the messages sent to it (SendMessage, `@agent`, the chat box) and its later replies; an agent woken by a message shows as running, and its new report replaces the old one.
 - Docked, the TUI opens at the widest Claude Code allows (45%). In full screen, Esc docks it so Claude Code's prompt (with image attach) is in reach.
 - `/switchyard:watch` opens full screen by default, with Claude Code's own text field under the TUI as the chat box: Enter sends to the selected chat, new lines, paste and platform editing keys work as in the prompt; replies show in the TUI's trace. `dock` puts it beside the chat.
-- Open files in your editor: double-click (or Ctrl/Alt+click) a file name in the pane, Cmd+click it in a terminal (OSC 8 links). `SWITCHYARD_EDITOR` picks the editor (default `code`, which jumps to the line).
+- Open files in your editor: Cmd+click a file name, in the pane inside Claude Code and in a terminal (OSC 8 links), or double-click (or Ctrl/Alt+click) it in the pane. `SWITCHYARD_EDITOR` picks the editor (default `code`, which jumps to the line).
 - The standalone TUI's message line edits like the prompt: Shift/Alt+Enter or `\`+Enter for a new line, word delete, line clear.
 - Landing page on GitHub Pages (docs/index.html) with the playable TUI; README rewritten.
 - `/switchyard:watch` opens the full TUI beside the chat inside Claude Code, so the prompt (chat, copy, undo, image paste) stays usable; `full` gives it the whole window, `close` closes it, `q` quits. No tmux or second terminal.

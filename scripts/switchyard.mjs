@@ -541,7 +541,7 @@ function humanize(s) {
 const EDITOR = process.env.SWITCHYARD_EDITOR || 'code';
 const editorUrl = (abs, line) => ({ code: 'vscode', cursor: 'cursor', windsurf: 'windsurf' })[EDITOR] ? `${({ code: 'vscode', cursor: 'cursor', windsurf: 'windsurf' })[EDITOR]}://file${abs}${line ? ':' + line : ''}` : `file://${abs}`;
 // In a terminal, a file name is an OSC 8 hyperlink: Cmd+click (or Ctrl+click) opens it, and text selection still works.
-const link = (text, abs) => (SERVE || ONCE || !abs || !path.isAbsolute(abs)) ? text : `\x1b]8;;${editorUrl(abs)}\x1b\\${text}\x1b]8;;\x1b\\`;
+const link = (text, abs) => (ONCE || !abs || !path.isAbsolute(abs)) ? text : `\x1b]8;;${editorUrl(abs)}\x1b\\${text}\x1b]8;;\x1b\\`;
 // The file a click landed on: the path-like token under column x of a drawn line, matched against the files the
 // selected session or agent touched, else resolved against its worktree.
 function fileAt(lineText, x, n = selNode()) {
@@ -986,15 +986,18 @@ function schedule() { if (ONCE || pending) return; pending = true; setImmediate(
 // Redraw only the lines that changed since the last frame; clearScreen() forces a full redraw.
 let prevFrame = [];
 function clearScreen() { prevFrame = []; process.stdout.write('\x1b[2J'); }
-// One frame line as styled runs: [[text, styleIndex], ...] against a shared style table [[fg, bold, dim, inverse]].
+// One frame line as styled runs: [[text, styleIndex], ...] against a shared style table [[fg, bold, dim, inverse, href?]];
+// href is an OSC 8 link's target, which the pane draws as a Link so Cmd+click opens the file.
 function toRuns(lines) {
   const styles = [], ids = new Map();
   const sid = (st) => { const k = st.join('|'); if (!ids.has(k)) { ids.set(k, styles.length); styles.push(st); } return ids.get(k); };
   const out = lines.map((l) => {
-    let fgc = null, b = false, d = false, inv = false; const runs = [];
-    for (const part of l.split(/(\x1b\[[0-9;]*m)/)) {
+    let fgc = null, b = false, d = false, inv = false, href = ''; const runs = [];
+    for (const part of l.split(/(\x1b\[[0-9;]*m|\x1b\]8;;[^\x1b]*\x1b\\)/)) {
+      const o = part.match(/^\x1b\]8;;([^\x1b]*)\x1b\\$/);
+      if (o) { href = o[1]; continue; }
       const m = part.match(/^\x1b\[([0-9;]*)m$/);
-      if (!m) { if (part) { const id = sid([fgc, b, d, inv]); const last = runs.at(-1); if (last && last[1] === id) last[0] += part; else runs.push([part, id]); } continue; }
+      if (!m) { if (part) { const id = sid(href ? [fgc, b, d, inv, href] : [fgc, b, d, inv]); const last = runs.at(-1); if (last && last[1] === id) last[0] += part; else runs.push([part, id]); } continue; }
       const c = m[1].split(';').map(Number);
       for (let i = 0; i < c.length; i++) {
         const x = c[i] || 0;
@@ -1122,7 +1125,7 @@ function hoverAt(x, y) {
   }
 }
 const IS_MAIN = isMainThread && (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-export { orderGroups, fileAt, link, editorUrl, clickAt, hoverAt, chatTarget, sendChat, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
+export { orderGroups, fileAt, link, editorUrl, toRuns, clickAt, hoverAt, chatTarget, sendChat, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
     buildTree();
