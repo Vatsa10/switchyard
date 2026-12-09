@@ -22,7 +22,7 @@ Requires Node 18+ and git. No npm dependencies.
 
 | Where | How |
 |---|---|
-| Inside Claude Code | `/switchyard:watch` opens the TUI full screen with a chat box under it (`dock` puts it beside the chat, `close` closes it) |
+| Inside Claude Code | `/switchyard:watch` opens the TUI full screen with a chat box under it. Esc (or `dock`) puts it beside the chat, where Claude Code's prompt takes images. `close` closes it |
 | Above the prompt | A band shows context, cost, rate limits, agents and what needs you. It's on by default |
 | A second terminal | `node scripts/switchyard.mjs` at the repo root |
 | Status line | `/switchyard:setup` |

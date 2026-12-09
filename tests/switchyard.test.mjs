@@ -459,3 +459,22 @@ test('--serve: the chat line edits like Claude Code\'s prompt', async () => {
     assert.equal(s.text, 'first\nsecond line\nthird');
   } finally { p.kill(); }
 });
+
+test('a message sent to an agent shows in its chat, and its second report replaces the first', () => {
+  const A = sy.newT('/x/agent-a1.jsonl', 'agent');
+  const t = (s) => new Date(Date.UTC(2026, 11, 1, 10, 0, s)).toISOString();
+  sy.ingest(A, { type: 'user', timestamp: t(0), message: { role: 'user', content: 'Dummy first prompt' } });
+  sy.ingest(A, { type: 'assistant', timestamp: t(1), message: { id: 'm1', content: [{ type: 'text', text: 'ready' }], stop_reason: 'end_turn' } });
+  sy.ingest(A, { type: 'user', isMeta: true, origin: { kind: 'coordinator', plugin: 'switchyard' }, timestamp: t(5), message: { role: 'user', content: 'The coordinator sent a message while you were working: add the k^3 eval' } });
+  sy.ingest(A, { type: 'assistant', timestamp: t(9), message: { id: 'm2', content: [{ type: 'text', text: 'Dummy answer to the message.' }], stop_reason: 'end_turn' } });
+  assert.deepEqual(A.steps.map((s) => [s.role, s.text]), [['user', 'Dummy first prompt'], ['assistant', 'ready'], ['user', 'add the k^3 eval'], ['assistant', 'Dummy answer to the message.']]);
+  assert.equal(A.prompt, 'Dummy first prompt');
+
+  const S = sy.newT('/x/s.jsonl', 'session');
+  sy.ingest(S, { type: 'assistant', timestamp: t(0), message: { id: 'a', content: [{ type: 'tool_use', id: 'tu1', name: 'Agent', input: { description: 'Dummy', prompt: 'p', run_in_background: 'true' } }] } });
+  sy.ingest(S, { type: 'user', timestamp: t(0), toolUseResult: { isAsync: true, agentId: 'a1' }, message: { content: [{ type: 'tool_result', tool_use_id: 'tu1', content: 'Async agent launched' }] } });
+  const note = (ts, result) => sy.ingest(S, { type: 'queue-operation', operation: 'enqueue', timestamp: t(ts), content: `<task-notification><task-id>a1</task-id><tool-use-id>tu1</tool-use-id><status>completed</status><summary>Agent "Dummy" completed</summary><result>${result}</result></task-notification>` });
+  note(2, 'ready'); note(2, 'ready'); note(10, 'Dummy answer to the message.');
+  assert.equal(S.agentCalls[0].noteText, 'Dummy answer to the message.');
+  assert.equal(S.steps.filter((s) => s.role === 'note').length, 2, 'the duplicate first report counted once');
+});

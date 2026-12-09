@@ -210,7 +210,8 @@ async function pumpTui($: Eng, token: NonNullable<typeof S.tui>) {
 // Docked beside the chat, so the prompt stays Claude Code's own (copy, undo, image paste); `full` asks for the whole window.
 async function openTui($: Eng, isFull: boolean) {
   await startTui($)
-  const r = await $.ui.open({ id: TUI, title: 'switchyard', backgroundColor: BG, ...(isFull && { placement: 'full' as const }) })
+  // docked, it asks for the widest dock Claude Code allows (45% of the terminal)
+  const r = await $.ui.open({ id: TUI, title: 'switchyard', backgroundColor: BG, ...(isFull ? { placement: 'full' as const } : { columns: 400 }) })
   S.tuiFull = r.isPlaced && isFull
   if (r.isPlaced) await update($, tuiOpen, () => true)
   return r.isPlaced
@@ -570,7 +571,7 @@ export const register: Register = (on, options) => {
         <Box borderStyle="round" borderColor="claude" flexDirection="column">
           <Input
             key={`chat-${nonce}`}
-            placeholder={`Message ${who}  ·  @agent sends to that agent`}
+            placeholder={`Message ${who}  ·  @agent sends to that agent  ·  Esc for Claude Code's prompt (images)`}
             rows={2}
             submitLabel="send"
             autoFocus

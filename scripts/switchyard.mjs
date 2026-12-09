@@ -209,7 +209,14 @@ function ingest(T, e) {
   const m = e.message;
   if (!m) return;
   if (e.type === 'user') {
-    if (e.isMeta || e.isCompactSummary) return;
+    if (e.isCompactSummary) return;
+    // a message sent to a running or finished agent (SendMessage, @agent, the TUI chat box) arrives hidden, from the coordinator
+    if (e.isMeta && e.origin?.kind === 'coordinator' && typeof m.content === 'string') {
+      const text = m.content.replace(/^The coordinator sent a message while you were working:\s*/, '').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/\s*Address this before completing your current task\.\s*$/, '').trim();
+      if (text) T.steps.push({ role: 'user', text: clean(text), ts, via: 'message' });
+      return;
+    }
+    if (e.isMeta) return;
     if (typeof m.content === 'string') return userText(T, m.content, ts);
     for (const b of m.content || []) {
       if (b.type === 'tool_result') {
@@ -254,7 +261,7 @@ function onNote(T, s, ts) {
   const g = (k) => (s.match(new RegExp(`<${k}>([\\s\\S]*?)</${k}>`)) || [])[1]?.trim();
   const tuid = g('tool-use-id') || '', id = g('task-id') || g('agent-id') || g('agentId') || '';
   const st = g('status') || ''; // completed | failed | killed | stopped
-  const key = (tuid || id) + '|' + st;
+  const key = (tuid || id) + '|' + st + '|' + (g('result') || g('summary') || '').slice(0, 200); // an agent woken by a message reports again
   if (T.notes.has(key)) return; // same notification: queue enqueue, then maybe a user entry
   T.notes.add(key);
   const sum = g('summary') || s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -388,6 +395,7 @@ function computeStatus(n) {
   } else {
     const s = c?.step;
     if (s?.isError || c?.note === 'error') st = 'error';
+    else if (c?.note === 'done' && T && T.last > (c.noteTs || 0) + 1000 && now - T.mtime < 45e3) st = 'running'; // woken by a message, working again
     else if (c?.note === 'done') st = 'done';
     else if (s && s.result != null && !isBgStep(s)) st = 'done';
     else if (T) {
