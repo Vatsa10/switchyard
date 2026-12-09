@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { redact, MASK } from './redact.mjs';
 
 // ---------------- config ----------------
 const argv = process.argv.slice(2);
@@ -35,21 +36,6 @@ let frameNo = 0;
 const ESC_RE = /^\x1b\[[0-9;]*m/;
 const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
 const vlen = (s) => [...strip(s)].length;
-// credential masking: applied to every piece of transcript, git and summary text before display or Haiku
-const MASK = '••••';
-const SECRET_RULES = [
-  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, `[private key ${MASK}]`],
-  [/\b(Bearer|Basic|Token)\s+[A-Za-z0-9._~+\/=-]{8,}/g, `$1 ${MASK}`],
-  [/\b(sk-ant-[a-z0-9]*-?|sk-proj-|sk-|rk_live_|sk_live_|pk_live_|ghp_|gho_|ghu_|ghs_|ghr_|github_pat_|glpat-|npm_|xox[abprs]-|hf_)[A-Za-z0-9_\-]{8,}/g, `$1${MASK}`],
-  [/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g, `$1${MASK}`],
-  [/\bAIza[0-9A-Za-z_\-]{30,}/g, `AIza${MASK}`],
-  [/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g, `jwt:${MASK}`],
-  [/(\b[a-z][a-z0-9+.-]*:\/\/[^\s:\/@]+:)[^\s@]+@/gi, `$1${MASK}@`],
-  [/\b([A-Za-z0-9_]*(?:SECRET|TOKEN|PASSWORD|PASSWD|PWD|API_?KEY|PRIVATE_?KEY|ACCESS_?KEY|CREDENTIALS?)[A-Za-z0-9_]*)(\s*[=:]\s*)(["']?)(?!••••)[^\s"',;]+\3/gi, `$1$2$3${MASK}$3`],
-  [/("[A-Za-z_-]*(?:password|passwd|secret|token|api_?key|apikey|private_?key|access_?key)[A-Za-z_-]*"\s*:\s*")[^"]+"/gi, `$1${MASK}"`],
-  [/(--(?:password|passwd|token|secret|api-key)[= ])\S+/gi, `$1${MASK}`],
-];
-const redact = (s) => SECRET_RULES.reduce((t, [re, to]) => t.replace(re, to), String(s ?? ''));
 const clean = (s) => redact(String(s ?? '')).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\t/g, '  ').replace(/\r/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 const firstLine = (s) => clean(s).split('\n').find((l) => l.trim())?.trim() || '';
 function fit(s, w) {
