@@ -3,6 +3,9 @@
 ## 0.6.0 (2026-12-09)
 
 ### Added
+- Images copied while the full-screen TUI is open attach to the next message (macOS, Linux, Windows), since Claude Code gives plugins no paste event.
+- The tree shows agents under the session that launched them by default (`w` groups by worktree, live and recent groups first).
+- After a permission prompt moves the TUI aside, its hint says "click here to go back to full screen"; the full-screen hint says to click the TUI for its keys (Tab docks the pane there).
 - Chat box: grows a row per line like Claude Code's prompt; Enter sends into a running turn instead of waiting (no lost messages); `/commands` and skills run from it; **Paste image** saves the clipboard image (macOS, Windows, Linux) to the session's scratchpad and sends its path, which Claude reads. Full screen shows a keys hint that matches what works there.
 - The trace is drawn like Claude Code's transcript: `❯` your messages, `⏺` Claude and tool calls, `⎿` results.
 - An agent's chat shows the messages sent to it (SendMessage, `@agent`, the chat box) and its later replies; an agent woken by a message shows as running, and its new report replaces the old one.

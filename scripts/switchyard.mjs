@@ -498,8 +498,13 @@ function maybeSummarize(n, force) {
 
 // ---------------- UI state ----------------
 const ui = { sel: null, view: 'summary', scroll: { summary: 0, trace: 0, diff: 0, merge: 0, graph: 0, timeline: 0 }, follow: true, tools: true,
-  zoom: false, group: 'wt', attention: false, filter: '', input: null, cursor: { trace: -1, merge: 0 }, expanded: new Set(), msg: '', confirm: null, traceQ: '' };
+  zoom: false, group: 'tree', attention: false, filter: '', input: null, cursor: { trace: -1, merge: 0 }, expanded: new Set(), msg: '', confirm: null, traceQ: '' };
 const VIEWS = ['summary', 'trace', 'diff', 'merge', 'graph', 'timeline'];
+// Worktree groups: live work first, then the most recently active, so a fresh agent never sinks below old sessions.
+function orderGroups(groups) {
+  const rank = (g) => [g.some((n) => n.status === 'running' || n.status === 'waiting') ? 1 : 0, Math.max(...g.map((n) => n.T?.mtime || n.start || 0))];
+  return [...groups].sort((a, b) => { const [la, ta] = rank(a), [lb, tb] = rank(b); return lb - la || tb - ta; });
+}
 function visibleNodes() {
   let list = nodes;
   if (ui.attention) list = list.filter((n) => ['error', 'waiting', 'yours'].includes(n.status) || (n.kind === 'agent' && n.status === 'done' && mergeRows().some((r) => r.w.path === n.wt?.path && r.state === 'ready')));
@@ -507,7 +512,7 @@ function visibleNodes() {
   if (ui.group === 'wt') {
     const groups = new Map();
     for (const n of list) { const k = n.wt?.path || '-'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(n); }
-    return [...groups.values()].flat();
+    return orderGroups([...groups.values()]).flat();
   }
   return list;
 }
@@ -968,7 +973,8 @@ function frame(W, H) {
   else {
     const k = (a, b) => O(a) + ' ' + D(b);
     // full screen in Claude Code: the chat box below has the keys until the TUI is clicked
-    if (ui.chatbox) { lines.push([k('click', 'a session or agent to open its chat'), k('double-click', 'a file to open it'), k('Tab', 'TUI keys ⇄ chat box'), k('Esc', 'dock beside the chat')].join('  ')); return lines.slice(0, H); }
+    if (ui.wasFull) { lines.push(O('click here') + D(' to go back to full screen · ') + [k('↑↓', 'select'), k('1-6', 'view'), k('i', 'message')].join('  ')); return lines.slice(0, H); }
+    if (ui.chatbox) { lines.push([k('click', 'a session or agent to open its chat'), k('double-click', 'a file to open it'), k('click', 'the TUI for its keys, the box to type'), k('Esc', 'dock beside the chat')].join('  ')); return lines.slice(0, H); }
     lines.push([k('i', 'message'), k('↑↓', 'select'), k('1-6/tab', 'view'), k('[ ]', 'step'), k('enter', 'expand'), k('t', ui.tools ? 'hide tools' : 'show tools'), k('f', ui.follow ? 'follow on' : 'follow off'), k('s', 'summarize'), k('a', ui.attention ? 'all' : 'attention'), k('/', 'filter'), k('?', 'search'), k('w', 'group'), k('S', 'scope'), k('z', 'zoom'), k('esc', 'main'), k('q', 'quit')].join('  '));
   }
   return lines.slice(0, H);
@@ -1116,7 +1122,7 @@ function hoverAt(x, y) {
   }
 }
 const IS_MAIN = isMainThread && (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-export { fileAt, link, editorUrl, clickAt, hoverAt, chatTarget, sendChat, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
+export { orderGroups, fileAt, link, editorUrl, clickAt, hoverAt, chatTarget, sendChat, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
     buildTree();
@@ -1144,8 +1150,13 @@ if (IS_MAIN) {
       const parts = buf.split('\n'); buf = parts.pop();
       for (const line of parts) {
         let m; try { m = JSON.parse(line); } catch { continue; }
-        if (m.size) { serveSize.W = Math.max(40, m.size[0] | 0); serveSize.H = Math.max(10, m.size[1] | 0); prevFrame = []; draw(); }
-        if ('chatbox' in m) { ui.chatbox = !!m.chatbox; draw(); }
+        if (m.size) {
+          serveSize.W = Math.max(40, m.size[0] | 0); serveSize.H = Math.max(10, m.size[1] | 0);
+          // with a chat box (full screen), a much narrower region means a prompt moved the pane aside
+          if (ui.chatbox) { ui.maxW = Math.max(ui.maxW || 0, serveSize.W); ui.wasFull = serveSize.W < ui.maxW * 0.8; }
+          prevFrame = []; draw();
+        }
+        if ('chatbox' in m) { ui.chatbox = !!m.chatbox; ui.wasFull = false; ui.maxW = serveSize.W; draw(); }
         if (Array.isArray(m.click)) { ui.hover = null; clickAt(m.click[0] | 0, m.click[1] | 0); draw(); }
         if (Array.isArray(m.hover)) { hoverAt(m.hover[0] | 0, m.hover[1] | 0); draw(); }
         if (m.leave) { ui.hover = null; draw(); }

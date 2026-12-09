@@ -49,6 +49,9 @@ const S = {
   hideStatusLine: true,
   sessionId: '',
   tuiFull: false,
+  os: '' as '' | 'mac' | 'linux' | 'windows',
+  clipSig: null as string | null,
+  clipBusy: false,
   cacheDir: '',
   tui: null as Awaited<ReturnType<Eng['process']['open']>>['token'] | null,
 }
@@ -154,6 +157,7 @@ async function startSession($: Eng, cwd: string, isInteractive: boolean) {
   if (S.liveFile) await startLiveFile($)
   $.clock.every(5000, () => quiet(() => refreshMerges($)))
   $.clock.every(1000, () => quiet(() => drainInbox($)))
+  $.clock.every(1500, () => quiet(() => watchClipboard($)))
   $.clock.every(1000, () => {
     if (S.state.pending.length || S.state.agents.some(a => a.status === 'running' || a.status === 'waiting')) safe($, () => update($, tick, n => n + 1))
   })
@@ -215,6 +219,7 @@ async function openTui($: Eng, isFull: boolean) {
   // docked, it asks for the widest dock Claude Code allows (45% of the terminal)
   const r = await $.ui.open({ id: TUI, title: 'switchyard', backgroundColor: BG, ...(isFull ? { placement: 'full' as const } : { columns: 400 }) })
   S.tuiFull = r.isPlaced && isFull
+  S.clipSig = null
   if (S.tui) void $.process.send({ token: S.tui, text: JSON.stringify({ chatbox: S.tuiFull }) + '\n' }).catch(() => {})
   if (r.isPlaced) await update($, tuiOpen, () => true)
   return r.isPlaced
@@ -321,7 +326,7 @@ async function openInEditor($: Eng, file: string, line: number | null, editor: s
 
 // The chat box takes text only, and a plugin's prompt carries no pictures: a pasted image is saved to a file
 // and its path goes with the message, which Claude opens with its Read tool.
-async function pasteImage($: Eng) {
+async function pasteImage($: Eng, isQuiet = false) {
   // the session's scratchpad is readable without a permission prompt; the cache is the fallback
   const scratch = (await $.session.info().catch(() => null))?.scratchpadDir
   const dir = scratch ? `${scratch}/switchyard-images` : `${S.cacheDir}/switchyard/attachments`
@@ -343,7 +348,38 @@ async function pasteImage($: Eng) {
       // that platform's tool is not here: try the next
     }
   }
-  $.ui.toast('No image on the clipboard. Copy an image first, or drag an image file into the box to paste its path.')
+  if (!isQuiet) $.ui.toast('No image on the clipboard. Copy an image first, or drag an image file into the box to paste its path.')
+}
+
+// Claude Code hands no paste event to a plugin, so Cmd+V of an image cannot reach the chat box. Instead, while the
+// full-screen TUI is open, an image newly copied to the clipboard is attached (a chip with ✕), as a paste would.
+async function clipboardSignature($: Eng) {
+  if (!S.os) {
+    const u = await $.process.run(['uname'], { timeoutMs: 3000 }).catch(() => null)
+    S.os = u?.stdout.startsWith('Darwin') ? 'mac' : u && u.exitCode === 0 ? 'linux' : 'windows'
+  }
+  const argv = S.os === 'mac' ? ['osascript', '-e', 'clipboard info']
+    : S.os === 'linux' ? ['sh', '-c', 'wl-paste --list-types 2>/dev/null || xclip -selection clipboard -t TARGETS -o 2>/dev/null']
+      : ['powershell', '-NoProfile', '-Command', 'Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if ($i) { "image $($i.Width)x$($i.Height)" }']
+  // shortcut: on Windows a new image of the same size as the last one is not noticed; hash the pixels if that bites
+  const r = await $.process.run(argv, { timeoutMs: 5000 })
+  const out = r.stdout.trim()
+  return { sig: out, hasImage: /PNGf|TIFF|image\/png|^image /i.test(out) }
+}
+
+async function watchClipboard($: Eng) {
+  if (!S.tuiFull || !S.tui || S.clipBusy) return
+  S.clipBusy = true
+  try {
+    const { sig, hasImage } = await clipboardSignature($)
+    const first = S.clipSig === null
+    if (sig !== S.clipSig) {
+      S.clipSig = sig
+      if (!first && hasImage) await pasteImage($, true) // what was already on the clipboard at open is not attached
+    }
+  } finally {
+    S.clipBusy = false
+  }
 }
 
 // The pane's message bar: Claude Code's own prompt is the box (paste, images, undo, copy all native).
@@ -540,7 +576,7 @@ export const register: Register = (on, options) => {
       return { text: 'switchyard TUI closed.' }
     }
     const isPlaced = await openTui($, e.args.trim() !== 'dock')
-    return { text: isPlaced ? 'switchyard TUI open. Type in its chat box and press Enter to send to the selected chat; click the TUI for its keys, Tab to come back. /switchyard:watch dock puts it beside the chat.' : 'This surface cannot show the full TUI here; run node scripts/switchyard.mjs in a terminal.' }
+    return { text: isPlaced ? 'switchyard TUI open. Type in its chat box and press Enter to send to the selected chat; click the TUI for its keys and the box to type. /switchyard:watch dock puts it beside the chat.' : 'This surface cannot show the full TUI here; run node scripts/switchyard.mjs in a terminal.' }
   }).catch(($, e, next) => next(e)) // our fault: the command file prints how to run the TUI in a terminal
 
   on('ui.close', async ($, e, next) => {
@@ -597,12 +633,8 @@ export const register: Register = (on, options) => {
     const { Box, Button, Client, Input } = $.ui.resolve(e)
     const frame = await read($, tuiFrame)
     const rows = e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 30
+    // a prompt can move a full pane aside while its placement still reads 'full': judge by the width it really has
     const isFull = e.props.placement === 'full'
-    if (isFull !== S.tuiFull && S.tui) {
-      // Esc or a re-open moved the seat: tell the TUI which keys hint is true now
-      S.tuiFull = isFull
-      void $.process.send({ token: S.tui, text: JSON.stringify({ chatbox: isFull }) + '\n' }).catch(() => {})
-    }
     if (!isFull) {
       // docked beside the chat: Claude Code's own prompt is the chat box
       return <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, rows)} autoFocus />

@@ -32,7 +32,7 @@ Requires Node 18+ and git. No npm dependencies.
 - **Needs-you bar**: permission checks waiting on you (with how long), failed agents, worktrees ready to merge.
 - **One tree** of every session and the agents it launched, nested, across all worktrees.
 - **Six tabs per agent**: summary, trace (its chat), diff, merge, graph, timeline.
-- **Talk to any agent**: type in the chat box under the TUI to message the selected chat, or `@agent-name` in the prompt. Enter sends (even while Claude is working); the box grows with each line; `/commands` and skills run; **Paste image** attaches the clipboard image. Replies show in the trace, drawn like Claude Code's transcript. A message to an agent is also added to the main chat's tasks.
+- **Talk to any agent**: type in the chat box under the TUI to message the selected chat, or `@agent-name` in the prompt. Enter sends (even while Claude is working); the box grows with each line; `/commands` and skills run; an image you copy while it's open is attached (or use **Paste image**). Claude Code gives plugins no paste event, so Cmd+V of an image goes to the prompt in dock mode. Replies show in the trace, drawn like Claude Code's transcript. A message to an agent is also added to the main chat's tasks.
 - **Open files**: double-click a file name (or Ctrl/Alt+click) inside Claude Code, Cmd+click it in a terminal, and it opens in your editor (`SWITCHYARD_EDITOR`, default `code`).
 - **Live numbers**: real cost, context and rate limits from the session, credentials masked everywhere.
 - **Loop mode**: `/switchyard:loop <task>` runs a task as a measured, gated graph of subagents.
@@ -41,13 +41,13 @@ Requires Node 18+ and git. No npm dependencies.
 
 | Key | Action |
 |---|---|
-| `↑` `↓` / `j` `k`, click | select a session or agent |
+| `↑` `↓` / `j` `k`, click | select a session or agent (in full screen, click the TUI first to give it the keys) |
 | `1`–`6` | summary · trace · diff · merge · graph · timeline |
 | `i`, or click the message bar | message the selected chat (Enter sends · Shift/Alt+Enter or `\`+Enter new line) |
 | `enter` | trace: expand a step · merge: merge the worktree (asks first) |
 | `[` `]` | move step by step in the trace |
 | `/` · `?` `n` `N` | filter the tree · search the trace |
-| `a` · `w` · `S` | needs-you only · group by worktree · scope repo/session |
+| `a` · `w` · `S` | needs-you only · tree or group by worktree · scope repo/session |
 | `s` · `t` · `f` · `z` | summarize with Haiku · hide tools · follow · zoom |
 | `esc` · `q` | back to the main chat · quit |
 

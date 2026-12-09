@@ -478,3 +478,9 @@ test('a message sent to an agent shows in its chat, and its second report replac
   assert.equal(S.agentCalls[0].noteText, 'Dummy answer to the message.');
   assert.equal(S.steps.filter((s) => s.role === 'note').length, 2, 'the duplicate first report counted once');
 });
+
+test('worktree groups: live work first, then the most recent', () => {
+  const g = (name, status, mtime) => [{ title: name, status, T: { mtime } }];
+  const order = sy.orderGroups([g('old main', 'yours', 100), g('done wt', 'done', 300), g('live wt', 'running', 50), g('recent', 'idle', 200)]).map((x) => x[0].title);
+  assert.deepEqual(order, ['live wt', 'done wt', 'recent', 'old main']);
+});
