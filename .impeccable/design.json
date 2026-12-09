@@ -1,0 +1,504 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-09T15:39:56+00:00",
+  "title": "Design System: switchyard",
+  "extensions": {
+    "colorMeta": {
+      "ground": {
+        "role": "neutral",
+        "displayName": "Night Ground",
+        "canonical": "#0b0b0c",
+        "oklch": "oklch(15.0% 0.002 286.1)",
+        "tonalRamp": [
+          "#0b0b0c",
+          "#252526",
+          "#424243",
+          "#616162",
+          "#828283",
+          "#a5a5a6",
+          "#c9c9ca",
+          "#eeeef0"
+        ]
+      },
+      "raise": {
+        "role": "neutral",
+        "displayName": "Raised Slate",
+        "canonical": "#141416",
+        "oklch": "oklch(19.2% 0.004 286.0)",
+        "tonalRamp": [
+          "#0b0b0d",
+          "#252527",
+          "#424244",
+          "#616163",
+          "#828285",
+          "#a5a5a7",
+          "#c9c9cc",
+          "#eeeef1"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#26262a",
+        "oklch": "oklch(27.0% 0.007 285.9)",
+        "tonalRamp": [
+          "#0b0b0e",
+          "#252529",
+          "#414146",
+          "#616165",
+          "#828287",
+          "#a4a4a9",
+          "#c8c8ce",
+          "#eeeef3"
+        ]
+      },
+      "line-strong": {
+        "role": "neutral",
+        "displayName": "Strong Hairline",
+        "canonical": "#34343a",
+        "oklch": "oklch(32.7% 0.011 285.8)",
+        "tonalRamp": [
+          "#0b0b0f",
+          "#24242a",
+          "#414147",
+          "#606067",
+          "#818189",
+          "#a4a4ab",
+          "#c8c8d0",
+          "#edeef5"
+        ]
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Warm Ink",
+        "canonical": "#f3efe8",
+        "oklch": "oklch(95.3% 0.010 81.8)",
+        "tonalRamp": [
+          "#0d0b07",
+          "#28251f",
+          "#45423c",
+          "#64615b",
+          "#85827c",
+          "#a8a49e",
+          "#ccc9c2",
+          "#f2eee7"
+        ]
+      },
+      "ink-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink",
+        "canonical": "#b9b3aa",
+        "oklch": "oklch(76.9% 0.014 78.2)",
+        "tonalRamp": [
+          "#0e0a05",
+          "#29241d",
+          "#46413a",
+          "#666058",
+          "#878179",
+          "#aaa49b",
+          "#cec8bf",
+          "#f4eee4"
+        ]
+      },
+      "ink-faint": {
+        "role": "neutral",
+        "displayName": "Faint Ink",
+        "canonical": "#8a857e",
+        "oklch": "oklch(61.9% 0.012 76.6)",
+        "tonalRamp": [
+          "#0e0b06",
+          "#28241f",
+          "#46413b",
+          "#65605a",
+          "#86817b",
+          "#a9a49d",
+          "#cec8c1",
+          "#f3eee6"
+        ]
+      },
+      "claude-orange": {
+        "role": "primary",
+        "displayName": "Claude Orange",
+        "canonical": "#d77757",
+        "oklch": "oklch(67.0% 0.129 39.1)",
+        "tonalRamp": [
+          "#160703",
+          "#3b1b10",
+          "#643221",
+          "#904b34",
+          "#be6649",
+          "#da9077",
+          "#f4b9a6",
+          "#ffe4d6"
+        ]
+      },
+      "claude-orange-hover": {
+        "role": "primary",
+        "displayName": "Lit Orange",
+        "canonical": "#e3876a",
+        "oklch": "oklch(71.5% 0.121 38.3)",
+        "tonalRamp": [
+          "#150704",
+          "#3a1c12",
+          "#623324",
+          "#8e4d38",
+          "#bb684e",
+          "#d7917b",
+          "#f2baa9",
+          "#ffe4d8"
+        ]
+      },
+      "orange-ink": {
+        "role": "primary",
+        "displayName": "Ember Ink",
+        "canonical": "#1d0f09",
+        "oklch": "oklch(18.6% 0.027 44.0)",
+        "tonalRamp": [
+          "#0e0a09",
+          "#2a2321",
+          "#4a3f3b",
+          "#6c5e58",
+          "#907e76",
+          "#b1a19b",
+          "#d2c6c1",
+          "#f5ece9"
+        ]
+      },
+      "orange-ink-soft": {
+        "role": "primary",
+        "displayName": "Soft Ember",
+        "canonical": "#3a1a0e",
+        "oklch": "oklch(26.1% 0.055 40.8)",
+        "tonalRamp": [
+          "#100907",
+          "#2f211d",
+          "#523c35",
+          "#77594f",
+          "#9e786b",
+          "#bd9d91",
+          "#dcc3ba",
+          "#fceae4"
+        ]
+      },
+      "terminal-black": {
+        "role": "neutral",
+        "displayName": "Terminal Black",
+        "canonical": "#000000",
+        "oklch": "oklch(0.0% 0.000 0.0)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "terminal-text": {
+        "role": "neutral",
+        "displayName": "Terminal Text",
+        "canonical": "#f0f0f0",
+        "oklch": "oklch(95.5% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "terminal-dim": {
+        "role": "neutral",
+        "displayName": "Terminal Dim",
+        "canonical": "#8a8a8a",
+        "oklch": "oklch(63.3% 0.000 89.9)",
+        "tonalRamp": [
+          "#0b0b0b",
+          "#252525",
+          "#424242",
+          "#616161",
+          "#828282",
+          "#a5a5a5",
+          "#c9c9c9",
+          "#eeeeee"
+        ]
+      },
+      "state-amber": {
+        "role": "tertiary",
+        "displayName": "Waiting Amber",
+        "canonical": "#ffc107",
+        "oklch": "oklch(84.4% 0.172 84.9)",
+        "tonalRamp": [
+          "#130900",
+          "#352100",
+          "#5b3b00",
+          "#845800",
+          "#ae7700",
+          "#ca9e33",
+          "#e7c47c",
+          "#ffecbb"
+        ]
+      },
+      "state-green": {
+        "role": "tertiary",
+        "displayName": "Done Green",
+        "canonical": "#4eba65",
+        "oklch": "oklch(70.5% 0.157 148.1)",
+        "tonalRamp": [
+          "#010f03",
+          "#082d11",
+          "#144f23",
+          "#227336",
+          "#33994c",
+          "#6eba7a",
+          "#a1daa8",
+          "#d3fbd8"
+        ]
+      },
+      "state-red": {
+        "role": "tertiary",
+        "displayName": "Failed Red",
+        "canonical": "#ff6b80",
+        "oklch": "oklch(71.6% 0.180 14.3)",
+        "tonalRamp": [
+          "#1a0306",
+          "#421119",
+          "#702330",
+          "#a13648",
+          "#d44d62",
+          "#ee7e8a",
+          "#ffadb4",
+          "#ffdce0"
+        ]
+      },
+      "state-lavender": {
+        "role": "tertiary",
+        "displayName": "Lavender",
+        "canonical": "#b1b9f9",
+        "oklch": "oklch(80.2% 0.091 278.6)",
+        "tonalRamp": [
+          "#090a14",
+          "#212337",
+          "#3b3f5f",
+          "#585d89",
+          "#777db5",
+          "#9ba1d0",
+          "#c1c6ec",
+          "#e9edff"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Hero headline only; 2.35rem below 900px."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "One per section; enlarged to clamp(2.2rem,4.6vw,3.6rem) on the closing band."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Facts-list item headings."
+      },
+      "lede": {
+        "displayName": "Lede",
+        "purpose": "The single hero sub line, max 58ch."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Paragraphs in muted ink, max 62ch."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Captions, chips, controls, footer (13.5 to 14px)."
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "TUI, commands, prompts and kbd only. 13px/19px in figures, 14.5px/1.6 in prompt cards, 15px in the install field."
+      }
+    },
+    "shadows": [
+      {
+        "name": "orange-glow",
+        "value": "0 18px 40px -22px rgba(215,119,87,.45)",
+        "purpose": "Under the hero install field."
+      },
+      {
+        "name": "console-drop",
+        "value": "0 40px 90px -40px rgba(0,0,0,.9), 0 0 0 1px rgba(255,255,255,.02) inset",
+        "purpose": "Under the hero terminal window."
+      },
+      {
+        "name": "ember-drop",
+        "value": "0 24px 48px -24px rgba(29,15,9,.7)",
+        "purpose": "Under the install field on the orange band."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease",
+        "value": "cubic-bezier(.16,1,.3,1)",
+        "purpose": "House ease for button background and press-scale transitions (0.2s)."
+      },
+      {
+        "name": "press",
+        "value": "scale(.97)",
+        "purpose": "Button active state."
+      },
+      {
+        "name": "copy-confirm",
+        "value": "1800ms",
+        "purpose": "Green done state on the copy button before it resets."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "prefers-reduced-motion: reduce",
+        "purpose": "Removes all transitions and animations and stops the TUI auto-tour."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "mobile",
+        "value": "900px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Copy Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one primary button: copies the install command; turns green for 1.8s when done.",
+      "html": "<button class=\"ds-copy\" type=\"button\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"9\" y=\"9\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M5 15V5a2 2 0 0 1 2-2h10\"/></svg><span>Copy</span></button>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-icon{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round} .ds-copy{display:flex;align-items:center;gap:8px;font:600 14px/1 var(--sans);color:var(--orange-ink);background:var(--orange);border:0;border-radius:8px;padding:11px 14px;cursor:pointer;transition:transform .2s var(--ease),background .2s var(--ease)} .ds-copy:hover{background:#e3876a} .ds-copy:active{transform:scale(.97)} .ds-copy:focus-visible{outline:2px solid var(--orange);outline-offset:3px} .ds-copy[data-done]{background:var(--green)} "
+    },
+    {
+      "name": "Install Field",
+      "kind": "input",
+      "refersTo": "install-field",
+      "description": "The page's call to action: the install command in a raised field with a docked Copy button.",
+      "html": "<div class=\"ds-install\"><code><span class=\"ds-p\">❯</span>/plugin install switchyard --marketplace Vatsa10/switchyard</code><button class=\"ds-copy\" type=\"button\"><svg class=\"ds-icon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><rect x=\"9\" y=\"9\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M5 15V5a2 2 0 0 1 2-2h10\"/></svg><span>Copy</span></button></div>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-icon{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round} .ds-copy{display:flex;align-items:center;gap:8px;font:600 14px/1 var(--sans);color:var(--orange-ink);background:var(--orange);border:0;border-radius:8px;padding:11px 14px;cursor:pointer;transition:transform .2s var(--ease),background .2s var(--ease)} .ds-copy:hover{background:#e3876a} .ds-copy:active{transform:scale(.97)} .ds-copy:focus-visible{outline:2px solid var(--orange);outline-offset:3px} .ds-copy[data-done]{background:var(--green)} .ds-install{display:flex;align-items:center;width:fit-content;max-width:100%;border:1px solid var(--line-2);border-radius:12px;background:var(--raise);padding:6px 6px 6px 18px;box-shadow:0 18px 40px -22px rgba(215,119,87,.45)} .ds-install code{font:15px var(--mono);color:var(--ink);white-space:nowrap;overflow:auto} .ds-p{color:var(--orange);margin-right:10px} .ds-install .ds-copy{margin-left:14px}"
+    },
+    {
+      "name": "Navigation",
+      "kind": "nav",
+      "refersTo": null,
+      "description": "68px bar: orange asterisk wordmark left, muted 15px links right.",
+      "html": "<nav class=\"ds-nav\"><a class=\"ds-mark\" href=\"#\"><svg viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M12 2.5v19M2.5 12h19M5.3 5.3l13.4 13.4M18.7 5.3 5.3 18.7\" stroke=\"#d77757\" stroke-width=\"2.6\" stroke-linecap=\"round\" fill=\"none\"/></svg>switchyard</a><ul><li><a href=\"#\">Features</a></li><li><a href=\"#\">Install</a></li><li><a class=\"ds-gh\" href=\"#\">GitHub</a></li></ul></nav>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-nav{display:flex;align-items:center;justify-content:space-between;height:68px;padding:0 28px;background:var(--ground);font-family:var(--sans)} .ds-mark{display:flex;align-items:center;gap:10px;font-weight:650;font-stretch:110%;letter-spacing:-.01em;text-decoration:none;font-size:17px;color:var(--ink)} .ds-mark svg{width:22px;height:22px} .ds-nav ul{display:flex;gap:28px;list-style:none;margin:0;padding:0;font-size:15px;color:var(--ink-2)} .ds-nav a{color:inherit;text-decoration:none} .ds-nav .ds-gh{color:var(--ink)} .ds-nav a:hover{color:var(--orange)} .ds-nav a:focus-visible{outline:2px solid var(--orange);outline-offset:3px;border-radius:4px}"
+    },
+    {
+      "name": "Status Chips",
+      "kind": "chip",
+      "refersTo": null,
+      "description": "Muted label led by a dot in the TUI's state colour; no fill.",
+      "html": "<span class=\"ds-chip ds-a\"><span class=\"ds-dot\"></span>waiting on you</span><span class=\"ds-chip ds-r\"><span class=\"ds-dot\"></span>failed</span><span class=\"ds-chip ds-g\"><span class=\"ds-dot\"></span>ready to merge</span>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-chip{display:inline-flex;align-items:center;gap:7px;font:13.5px var(--sans);color:var(--ink-2);margin:0 16px 8px 0} .ds-dot{width:8px;height:8px;border-radius:50%;background:currentColor} .ds-a .ds-dot{color:var(--amber)} .ds-r .ds-dot{color:var(--red)} .ds-g .ds-dot{color:var(--green)}"
+    },
+    {
+      "name": "Pill Toggle",
+      "kind": "button",
+      "refersTo": "pill-toggle",
+      "description": "Mobile-only pane switch for the hero TUI; pressed fills orange.",
+      "html": "<div class=\"ds-panes\"><button type=\"button\" aria-pressed=\"true\">Agents</button><button type=\"button\" aria-pressed=\"false\">Chat and tabs</button></div>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-panes{display:flex;gap:8px} .ds-panes button{font:600 14px/1 var(--sans);color:var(--ink-2);background:var(--raise);border:1px solid var(--line-2);border-radius:99px;padding:9px 16px;cursor:pointer} .ds-panes button[aria-pressed=true]{color:var(--orange-ink);background:var(--orange);border-color:var(--orange)} .ds-panes button:focus-visible{outline:2px solid var(--orange);outline-offset:3px}"
+    },
+    {
+      "name": "Terminal Figure",
+      "kind": "card",
+      "refersTo": "terminal-figure",
+      "description": "Black mono figure of real TUI output in its own colours, captioned as sample data.",
+      "html": "<figure class=\"ds-figw\"><div class=\"ds-fig\"><pre><span class=\"ds-o ds-b\">needs you</span>\n<span class=\"ds-a\">◆ Bash  git push origin worktree-redis-store</span>  <span class=\"ds-a\">waiting 50s</span>\n<span class=\"ds-r\">✗ Load test with k6</span>  <span class=\"ds-d\">k6 is not installed</span>\n<span class=\"ds-g\">✓ ⎇ worktree-redis-store</span>  <span class=\"ds-d\">ready to merge</span></pre></div><figcaption>The needs-you bar (sample data).</figcaption></figure>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-figw{margin:0} .ds-fig{background:#000;border:1px solid var(--line-2);border-radius:12px;padding:16px 18px;overflow-x:auto} .ds-fig pre{margin:0;font:13px/19px var(--mono);color:#f0f0f0;white-space:pre} .ds-figw figcaption{font:13.5px var(--sans);color:var(--ink-3);margin-top:12px} .ds-o{color:var(--orange)} .ds-a{color:var(--amber)} .ds-g{color:var(--green)} .ds-r{color:var(--red)} .ds-d{color:#8a8a8a} .ds-b{font-weight:700}"
+    },
+    {
+      "name": "Terminal Window",
+      "kind": "custom",
+      "refersTo": "terminal-window",
+      "description": "Signature: the playable TUI window with title bar, sample-data tag and kbd hint; border goes orange on focus.",
+      "html": "<div class=\"ds-term\" tabindex=\"0\"><div class=\"ds-bar\"><i></i><i></i><i></i><span class=\"ds-title\">switchyard · acme-api · sample data</span><span class=\"ds-hint\"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>1</kbd>–<kbd>6</kbd></span></div><pre class=\"ds-screen\"><span style=\"color:#d77757;font-weight:700\">✻ switchyard</span><span style=\"color:#8a8a8a\"> │ </span>ctx <span style=\"color:#d77757\">████</span><span style=\"color:#8a8a8a\">░░░░░░</span> 42%</pre></div>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-term{background:#000;border:1px solid var(--line-2);border-radius:14px;box-shadow:0 40px 90px -40px rgba(0,0,0,.9),0 0 0 1px rgba(255,255,255,.02) inset;overflow:hidden;outline:none} .ds-term:focus-within,.ds-term:focus-visible{border-color:var(--orange)} .ds-bar{display:flex;align-items:center;gap:8px;min-height:42px;padding:10px 16px;border-bottom:1px solid #1c1c1f;background:#0e0e10} .ds-bar i{width:12px;height:12px;border-radius:50%} .ds-bar i:nth-child(1){background:#ff5f57} .ds-bar i:nth-child(2){background:#febc2e} .ds-bar i:nth-child(3){background:#28c840} .ds-title{margin-left:12px;font:13px var(--mono);color:var(--ink-3)} .ds-hint{margin-left:auto;font:13px var(--sans);color:var(--ink-3)} .ds-hint kbd{font:.82em var(--mono);border:1px solid var(--line-2);border-bottom-width:2px;border-radius:5px;padding:0 .4em;color:var(--ink)} .ds-screen{margin:0;padding:14px 16px 16px;font:13.5px/18px var(--mono);color:#f0f0f0}"
+    },
+    {
+      "name": "Prompt Card",
+      "kind": "card",
+      "refersTo": "prompt-card",
+      "description": "A Claude Code prompt with an orange-tinted @mention and a sans meta line.",
+      "html": "<div class=\"ds-prompt\"><span class=\"ds-o\">❯</span> <span class=\"ds-mention\">@eval-runner</span> add the k^3 eval<span class=\"ds-meta\">Delivered to the agent “eval runner”.</span></div>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-prompt{border:1px solid var(--line-2);border-radius:12px;background:var(--raise);padding:18px 20px;font:14.5px/1.6 var(--mono);color:var(--ink)} .ds-o{color:var(--orange)} .ds-mention{color:var(--orange);background:rgba(215,119,87,.12);border-radius:4px;padding:1px 4px} .ds-meta{display:block;font:13px var(--sans);color:var(--ink-3);margin-top:8px}"
+    },
+    {
+      "name": "Closing Band",
+      "kind": "custom",
+      "refersTo": "close-band",
+      "description": "The single full-bleed orange section: ember headline and the ember install field.",
+      "html": "<div class=\"ds-close\"><div><h2>Stop digging through terminals.</h2><p>Free, and the code is on GitHub.</p></div><div class=\"ds-cinstall\"><code>/plugin install switchyard</code><button type=\"button\">Copy</button></div></div>",
+      "css": ":host{--ground:#0b0b0c;--raise:#141416;--line:#26262a;--line-2:#34343a;--ink:#f3efe8;--ink-2:#b9b3aa;--ink-3:#8a857e;--orange:#d77757;--orange-ink:#1d0f09;--amber:#ffc107;--green:#4eba65;--red:#ff6b80;--lav:#b1b9f9;--mono:Menlo,ui-monospace,'SF Mono',Consolas,monospace;--sans:'Mona Sans',ui-sans-serif,system-ui,sans-serif;--ease:cubic-bezier(.16,1,.3,1)} .ds-close{background:var(--orange);color:var(--orange-ink);padding:96px 28px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:40px;align-items:end;font-family:var(--sans)} .ds-close h2{margin:0;font-size:clamp(2.2rem,4.6vw,3.6rem);font-weight:680;font-stretch:108%;letter-spacing:-.025em;line-height:1.08;max-width:16ch} .ds-close p{color:#3a1a0e;margin:16px 0 0} .ds-cinstall{display:flex;align-items:center;background:var(--orange-ink);border-radius:12px;padding:6px 6px 6px 18px;box-shadow:0 24px 48px -24px rgba(29,15,9,.7)} .ds-cinstall code{font:15px var(--mono);color:var(--ink)} .ds-cinstall button{margin-left:14px;font:600 14px/1 var(--sans);background:var(--ink);color:var(--orange-ink);border:0;border-radius:8px;padding:11px 14px;cursor:pointer} .ds-cinstall button:hover{background:#fff} .ds-cinstall button:focus-visible{outline:2px solid var(--orange-ink);outline-offset:3px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Working Console",
+    "overview": "The product is the picture. switchyard's page is a clean developer-tool product page in the Warp, Linear and Raycast register, set on a near-black ground, with the real TUI (black window, Claude orange, Claude Code's own state colours) carrying the visual weight. Everything around the console is quiet: warm off-white type in one variable sans, hairline borders, generous vertical space, and one accent.\n\nDensity is low in the page and high in the console. Sections breathe (136px apart on desktop) and hold a single idea each, alternating text and a terminal figure in a 5:7 split. The console itself is dense, tabular and monospaced, because that is what the product is. The page ends on one drenched orange band, the only place the accent becomes a surface.",
+    "keyCharacteristics": [
+      "Near-black ground (#0b0b0c) with warm off-white ink, never pure white on black for set type.",
+      "Claude orange is the only accent outside the TUI; state colours live only inside terminal content and status chips.",
+      "Mona Sans is the only set face, with width (font-stretch) used for display weight; Menlo is reserved for the TUI, commands and prompts.",
+      "Real terminal windows and figures, not screenshots or illustrations.",
+      "One orange closing band; nowhere else does orange fill a large area."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "Outside terminal content, Claude orange is the only colour. Amber, green, red and lavender never style page chrome, headings or buttons (the green confirmed-copy state is the single exception, and it is a state, not decoration).",
+        "section": "colors"
+      },
+      {
+        "name": "The State Means State Rule",
+        "body": "A state colour on the page must mean the same thing it means in the TUI: amber waits, red failed, green done. Status chips use a dot in the state colour, never a filled badge.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Band Rule",
+        "body": "Orange fills a large surface exactly once per page: the closing band.",
+        "section": "colors"
+      },
+      {
+        "name": "The One Face Rule",
+        "body": "Mona Sans sets every line of page copy, including buttons and labels. No second display or serif face.",
+        "section": "typography"
+      },
+      {
+        "name": "The Mono Is Product Rule",
+        "body": "Monospace marks something the user types or the TUI draws. Never use it for decoration, headings or labels.",
+        "section": "typography"
+      },
+      {
+        "name": "The Lift What You Use Rule",
+        "body": "Only the install field and the playable terminal cast shadows. Figures, cards, pills and the facts list stay flat.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** show the real TUI in its own colours (terminal black, terminal text, Claude orange, amber, green, red, lavender) and label recorded content as sample data in a caption or tag.",
+      "**Do** keep Claude orange as the only accent in page chrome, and reserve the full orange fill for the single closing band.",
+      "**Do** set all page copy in Mona Sans, using width (108 to 112%) and negative tracking for display and headline sizes.",
+      "**Do** keep body copy in muted ink at max 62ch and lift only `strong` text and headings to warm ink.",
+      "**Do** give every interactive element the orange 2px focus ring with 3px offset, and honour `prefers-reduced-motion` by removing transitions and the auto-tour.",
+      "**Do** use 1px hairline borders and tonal steps for depth; shadow only the install field and the playable terminal."
+    ],
+    "donts": [
+      "**Don't** use amber, green, red or lavender for page decoration, headings or buttons; they are product states.",
+      "**Don't** set headings, labels or buttons in monospace, or add a second typeface.",
+      "**Don't** use pure white (#fff) for page text; the ink is warm (#f3efe8). Pure white appears only as the hover of the inverted button on the orange band.",
+      "**Don't** replace a terminal with a screenshot or illustration when the real recorded frames are available.",
+      "**Don't** add small uppercase kickers or eyebrows above headlines; each section leads with its headline."
+    ]
+  }
+}
