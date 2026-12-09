@@ -27,6 +27,10 @@ import {
   heuristicLessons,
   isRedirect,
   isNotable,
+  createJsonlReader,
+  sessionSummaries,
+  staleTodos,
+  turnRow,
   lessonsFromTranscript,
   isTrivial,
   modelPrompt,
@@ -40,7 +44,7 @@ import {
   todosFrom,
   trendOf,
 } from './learn.mjs'
-import type { Goal, Harness, Lesson, TrendPoint, TurnSignals } from './learn.mjs'
+import type { Goal, Harness, Lesson, TrendPoint, TurnRow, TurnSignals } from './learn.mjs'
 
 const PANE = 'switchyard'
 const BG = '#000000'
@@ -59,6 +63,7 @@ const attachments = atom({ plugin: 'switchyard', key: 'attachments' } as const, 
 const chatText = atom({ plugin: 'switchyard', key: 'chatText' } as const, '')
 const chatValue = atom({ plugin: 'switchyard', key: 'chatValue' } as const, '')
 // an image newly copied while the full TUI is open: offered for one press, never attached unasked
+const noteEditing = atom({ plugin: 'switchyard', key: 'noteEditing' } as const, null) // the lesson being noted in the pane
 const clipOffer = atom({ plugin: 'switchyard', key: 'clipOffer' } as const, false)
 // the panel below the prompt: null until /switchyard:panel, then on or off (S.panel holds the userConfig default)
 const panelOn = atom({ plugin: 'switchyard', key: 'panel' } as const, null)
@@ -94,7 +99,9 @@ const S = {
   lessonsFile: '',
   lessonsLoad: null as Promise<void> | null,
   points: [] as TrendPoint[],
-  pastPoints: [] as TrendPoint[], // every earlier session's turns, oldest first, from the transcript pass
+  pastPoints: [] as TrendPoint[],
+  turns: [] as TurnRow[], // this session's turns, for the pane's per-turn rows
+  todoTurns: 0, // turns since the todos last changed, for the stale nudge // every earlier session's turns, oldest first, from the transcript pass
   sig: null as TurnSignals | null,
   contextFed: false, // prompt.context has sent the kept lessons to this conversation
 }
@@ -552,7 +559,12 @@ async function loadLessons($: Eng, cwd: string, isSameSession: boolean) {
   S.lessons = (await $.fs.exists(S.lessonsFile)) ? fromJsonl(await $.fs.read(S.lessonsFile)) : []
   // after a reload the goal and mode survive in the atom; a new session starts without a goal
   const prev = await read($, harness)
-  if (isSameSession) [S.goal, S.lessonsMode] = [prev.goal && { ...prev.goal, text: goalText(prev.goal.text) }, prev.mode]
+  if (isSameSession) {
+    // a goal kept from before the wrapper fix may clean to nothing: then there is none
+    const text = prev.goal ? goalText(prev.goal.text) : ''
+    S.goal = prev.goal && text ? { ...prev.goal, text } : null
+    S.lessonsMode = prev.mode
+  }
   S.contextFed = isSameSession
   await publishHarness($)
 }
@@ -582,11 +594,13 @@ async function learnFromPast($: Eng, cwd: string) {
       points.push(...was.points)
       continue
     }
-    // shortcut: a transcript past 32 MiB is read up to there; raise the cap if long sessions lose their tail
-    let text = ''
-    for (let at = 0; at < Math.min(f.size, 32 * 1024 * 1024); at += 4 * 1024 * 1024)
-      text += await $.fs.read(`${dir}/${f.name}`, { offset: at, length: 4 * 1024 * 1024 })
-    const entries = text.split('\n').flatMap(l => { try { return l ? [JSON.parse(l)] : [] } catch { return [] } })
+    // read in 4 MiB pieces, keeping only what the pass needs, so a transcript of any size fits in memory
+    // shortcut: a character cut at a piece's edge reads as U+FFFD inside that line's text; read bytes if it matters
+    const rd = createJsonlReader()
+    const entries: object[] = []
+    for (let at = 0; at < f.size; at += 4 * 1024 * 1024)
+      entries.push(...rd.push(await $.fs.read(`${dir}/${f.name}`, { offset: at, length: 4 * 1024 * 1024 })))
+    entries.push(...rd.end())
     const r = lessonsFromTranscript(entries, f.name.replace(/\.jsonl$/, ''))
     points.push(...r.points)
     found = [...found, ...r.lessons] // history is offered, never kept unasked
@@ -600,7 +614,8 @@ async function learnFromPast($: Eng, cwd: string) {
 
 async function publishHarness($: Eng) {
   S.lessonsWaiting = S.lessons.filter(l => l.status === 'pending').length
-  await update($, harness, () => ({ goal: S.goal, lessons: S.lessons, trend: trendOf([...S.pastPoints, ...S.points]), mode: S.lessonsMode }))
+  await update($, harness, () => ({ goal: S.goal, lessons: S.lessons, trend: trendOf([...S.pastPoints, ...S.points]), mode: S.lessonsMode,
+    turns: S.turns, sessions: sessionSummaries(S.lessons), stale: staleTodos(S.goal, S.todoTurns) }))
 }
 
 async function saveLessons($: Eng) {
@@ -612,6 +627,13 @@ async function saveLessons($: Eng) {
 
 async function setLesson($: Eng, id: string, status: Lesson['status']) {
   S.lessons = S.lessons.map(l => (l.id === id ? { ...l, status } : l))
+  await saveLessons($)
+}
+
+async function setNote($: Eng, id: string, text: string) {
+  const note = text.replace(/\s+/g, ' ').trim().slice(0, 200)
+  S.lessons = S.lessons.map(l => (l.id === id ? { ...l, note: note || undefined, notedAt: Date.now() } : l))
+  await update($, noteEditing, () => null)
   await saveLessons($)
 }
 
@@ -642,6 +664,7 @@ async function harnessTool($: Eng, tool: string, input: unknown, isError: boolea
   if (S.sig) S.sig = addTool(S.sig, { tool, summary: summarize(tool, input), isError })
   if (S.goal && (tool === 'TodoWrite' || tool === 'TaskCreate' || tool === 'TaskUpdate')) {
     S.goal = { ...S.goal, todos: todosFrom(tool, input, S.goal.todos) }
+    S.todoTurns = 0
     await publishHarness($)
   }
 }
@@ -649,6 +672,8 @@ async function harnessTool($: Eng, tool: string, input: unknown, isError: boolea
 // After a main turn: the small fast model reads a digest of it; no answer or no lessons falls back to the signals.
 async function learnTurn($: Eng, sig: TurnSignals) {
   S.points = [...S.points, pointOf(sig)].slice(-50)
+  S.turns = [...S.turns, turnRow(sig, Date.now())].slice(-20)
+  S.todoTurns++
   // deterministic first: the turn's facts and the rule-made drafts; the model only sees a turn that holds
   // something to learn from, and only to confirm, sharpen or drop those drafts
   const meta = { sessionId: S.sessionId, now: Date.now() }
@@ -823,7 +848,7 @@ export const register: Register = (on, options) => {
       if (!d) return next(e)
       const el = $.ui.resolve(e)
       const hl = headline(d.s, d.now)
-      const band = drawBand(el, { headline: hl, goal: S.goal, waiting: S.lessonsWaiting, counts: hl.counts, columns: e.props.columns })
+      const band = drawBand(el, { headline: hl, effort: S.state.effort == null ? null : String(S.state.effort), goal: S.goal, waiting: S.lessonsWaiting, counts: hl.counts, columns: e.props.columns })
       return e.props.maxRows < 2 ? <el.Box height={1} overflow="hidden" flexDirection="column">{band}</el.Box> : band
     } catch {
       fail($)
@@ -858,7 +883,9 @@ export const register: Register = (on, options) => {
     }
     if (!m) {
       // a main prompt (not a command): watch its turn, and send the kept lessons it has not had yet
-      const feed = e.command || e.isMeta || S.isBroken ? '' : harnessSubmit($, e.text, !!e.turnId)
+      // only what a person typed is a turn of theirs: not a task notification, a schedule, a peer or a relay
+      const isPerson = ['composer', 'bridge', 'sdk'].includes(e.origin?.kind ?? 'composer')
+      const feed = e.command || e.isMeta || S.isBroken || !isPerson ? '' : harnessSubmit($, e.text, !!e.turnId)
       return next(feed ? { ...e, context: [...(e.context ?? []), feed] } : e)
     }
     const note = `\n\n[switchyard: the message above was delivered to agent "${m.agent.description}" (${m.agent.id}). Add it to your task list (TaskCreate, or TodoWrite if that is what you have), subject "${m.agent.description}: ${m.text.slice(0, 60).replace(/"/g, "'")}", so it is tracked. Do not send it again.]`
@@ -979,6 +1006,10 @@ export const register: Register = (on, options) => {
             onKeep: id => quietly(setLesson($, id, 'kept')),
             onDrop: id => quietly(setLesson($, id, 'dropped')),
             onMode: () => quietly(setLessonsMode($, '')),
+            editing: await read($, noteEditing),
+            // the note's field takes the keys at once, or the typing would go to Claude Code's prompt
+            onNoteStart: id => quietly(update($, noteEditing, () => id).then(() => $.ui.open({ id: PANE, title: 'switchyard pane', backgroundColor: BG, focus: true })).then(() => $.ui.focus({ requestId: PANE, key: `note-input-${id}` }))),
+            onNote: (id, text) => quietly(setNote($, id, text)),
           })}
         </Box>
       )

@@ -33,7 +33,9 @@ export type SwitchyardTuiFrame = { styles: [string | null, boolean, boolean, boo
 
 // the learning harness as drawn (a copy of hooks/learn.d.mts's Harness: this file may not import)
 export type SwitchyardLesson = { id: string; ts: number; sessionId: string; kind: 'worked' | 'failed' | 'redirect' | 'decision' | 'open'; text: string;
-  evidence?: string; status: 'pending' | 'kept' | 'dropped'; fedAt?: number };
+  evidence?: string; status: 'pending' | 'kept' | 'dropped'; fedAt?: number; note?: string; notedAt?: number };
+export type SwitchyardTurnRow = { ts: number; prompt: string; tools: number; errors: number; retries: number; edits: number; testsPass: number; testsFail: number; redirect: boolean };
+export type SwitchyardSessionSummary = { sessionId: string; from: number; to: number; counts: Record<SwitchyardLesson['kind'], number>; top: SwitchyardLesson[] };
 export type SwitchyardPoint = { errors: number; redirects: number; retries: number; testsPass: number; testsFail: number };
 export type SwitchyardDir = -1 | 0 | 1;
 export type SwitchyardHarness = {
@@ -41,10 +43,13 @@ export type SwitchyardHarness = {
   lessons: SwitchyardLesson[];
   trend: { turns: number; recent: SwitchyardPoint; earlier: SwitchyardPoint; dir: { errors: SwitchyardDir; redirects: SwitchyardDir; retries: SwitchyardDir; tests: SwitchyardDir } } | null;
   mode: 'manual' | 'auto';
+  turns?: SwitchyardTurnRow[];
+  sessions?: SwitchyardSessionSummary[];
+  stale?: string | null;
 };
 
 declare module 'claude-code' {
   interface PluginState {
-    switchyard: { live: Shaped<SwitchyardLive | null>; merges: SwitchyardMerge[]; tick: number; broken: boolean; tui: SwitchyardTuiFrame; tuiOpen: boolean; tuiSel: SwitchyardChatTarget; chatNonce: number; chatRows: number; attachments: string[]; chatText: string; chatValue: string; clipOffer: boolean; harness: SwitchyardHarness; panel: boolean | null };
+    switchyard: { live: Shaped<SwitchyardLive | null>; merges: SwitchyardMerge[]; tick: number; broken: boolean; tui: SwitchyardTuiFrame; tuiOpen: boolean; tuiSel: SwitchyardChatTarget; chatNonce: number; chatRows: number; attachments: string[]; chatText: string; chatValue: string; clipOffer: boolean; harness: SwitchyardHarness; noteEditing: string | null; panel: boolean | null };
   }
 }

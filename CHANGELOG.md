@@ -13,6 +13,9 @@
 - The pane wraps every line to its width, nothing cut, at any width you drag it to; keep / drop sit under the lesson.
 - The pane says its edge can be dragged to resize it (Claude Code keeps the width, up to 45%).
 
+- Pane: a one-line note on any lesson (it goes back to Claude with the lesson), the last turns with their errors, retries, edits and tests, each session's lessons summed up, and a nudge when todos sit unchanged. Transcripts of any size are read in pieces (no 32 MB cap).
+- Panel: the effort level and a bar per rate limit; the goal shows without a 0/0 bar until there are todos.
+
 ### Changed
 - A newly copied image is offered (**📎 attach copied image**) instead of attached unasked: copying from a browser, Slack or Finder can carry a picture.
 - `hideStatusLine` is replaced by `panel`.

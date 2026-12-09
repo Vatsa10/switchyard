@@ -1,6 +1,6 @@
 export type LessonKind = 'worked' | 'failed' | 'redirect' | 'decision' | 'open';
 export type Lesson = { id: string; ts: number; sessionId: string; kind: LessonKind; text: string; evidence?: string;
-  status: 'pending' | 'kept' | 'dropped'; fedAt?: number };
+  status: 'pending' | 'kept' | 'dropped'; fedAt?: number; note?: string; notedAt?: number };
 export type ToolSignal = { tool: string; summary: string; isError: boolean; agentId?: string };
 export type TurnSignals = { prompt: string; tools: ToolSignal[]; answer: string; redirect: boolean;
   tests: { pass: number; fail: number } };
@@ -9,7 +9,11 @@ export type Trend = { turns: number; recent: TrendPoint; earlier: TrendPoint;
   dir: { errors: -1 | 0 | 1; redirects: -1 | 0 | 1; retries: -1 | 0 | 1; tests: -1 | 0 | 1 } };
 export type Todo = { text: string; done: boolean };
 export type Goal = { text: string; source: 'command' | 'first-prompt'; todos: Todo[] };
-export type Harness = { goal: Goal | null; lessons: Lesson[]; trend: Trend | null; mode: 'manual' | 'auto' };
+export type TurnRow = { ts: number; prompt: string; tools: number; errors: number; retries: number; edits: number;
+  testsPass: number; testsFail: number; redirect: boolean };
+export type SessionSummary = { sessionId: string; from: number; to: number; counts: Record<LessonKind, number>; top: Lesson[] };
+export type Harness = { goal: Goal | null; lessons: Lesson[]; trend: Trend | null; mode: 'manual' | 'auto';
+  turns?: TurnRow[]; sessions?: SessionSummary[]; stale?: string | null };
 
 export function newTurn(prompt: string): TurnSignals;
 export function addTool(sig: TurnSignals, t: ToolSignal): TurnSignals;
@@ -36,3 +40,8 @@ export type TurnFacts = { errors: string[]; retries: number; redirect: string | 
 export function signalsOf(sig: TurnSignals): TurnFacts;
 export function isNotable(s: TurnFacts): boolean;
 export function modelPrompt(sig: TurnSignals, drafts: Lesson[], maxChars?: number): string;
+export function turnRow(sig: TurnSignals, ts: number): TurnRow;
+export function sessionSummaries(lessons: Lesson[], max?: number): SessionSummary[];
+export function staleTodos(goal: Goal | null, turnsSinceTodoChange: number, after?: number): string | null;
+export function slimEntry(e: object): object;
+export function createJsonlReader(): { push(chunk: string): object[]; end(): object[] };

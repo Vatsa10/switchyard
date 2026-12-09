@@ -263,3 +263,61 @@ test('parseLessons keeps each lesson to one line of 320 characters', () => {
   assert.equal(l.text.length, 320);
   assert.ok(l.text.startsWith('a b ') && l.text.endsWith('…'));
 });
+
+test('notes: kept through merges and fromJsonl, later note wins, fed back on the line', () => {
+  const a = kept('use pnpm', 1), an = { ...a, note: 'old', notedAt: 5 }, bn = { ...a, note: 'new', notedAt: 9 };
+  assert.equal(L.mergeLessons([a], [an])[0].note, 'old', 'a set note wins over none');
+  assert.equal(L.mergeLessons([an], [a])[0].note, 'old');
+  assert.equal(L.mergeLessons([an], [bn])[0].note, 'new', 'later-set wins');
+  assert.equal(L.mergeLessons([bn], [an])[0].note, 'new');
+  assert.deepEqual([L.mergeStore([a], [bn])[0].note, L.mergeStore([a], [bn])[0].notedAt], ['new', 9]);
+  assert.equal(L.mergeStore([bn], [an])[0].note, 'new');
+  assert.deepEqual(L.fromJsonl(L.toJsonl([bn])), [bn]);
+  assert.ok(L.feedText([bn]).endsWith('- [worked] use pnpm (note: new)'));
+  assert.ok(L.feedText([a]).endsWith('- [worked] use pnpm'));
+});
+
+test('turnRow: goal line of the prompt and the turn counts', () => {
+  const sig = turn('no, run it again\nmore', [tool('Bash', 'npm test', true), tool('Bash', 'npm test'), tool('Edit', 'a.js'), tool('Edit', 'a.js')]);
+  assert.deepEqual(L.turnRow(sig, 7), { ts: 7, prompt: 'no, run it again', tools: 4, errors: 1, retries: 1, edits: 1, testsPass: 1, testsFail: 1, redirect: true });
+  assert.equal(L.turnRow(L.newTurn('<b>\n</b>'), 0).prompt, '<b>', 'first line when goalText is empty');
+});
+
+test('sessionSummaries: newest session first, counts, top kept then newest, dropped left out, capped', () => {
+  const l = (id, sessionId, ts, kind, status = 'pending') => ({ id, ts, sessionId, kind, text: id, status });
+  const ls = [l('a', 'A', 1, 'worked'), l('b', 'A', 3, 'failed', 'kept'), l('c', 'A', 5, 'open'), l('d', 'A', 4, 'open'), l('x', 'A', 9, 'worked', 'dropped'),
+    l('e', 'B', 10, 'redirect'), l('f', 'C', 2, 'decision', 'dropped')];
+  const s = L.sessionSummaries(ls);
+  assert.deepEqual(s.map((x) => [x.sessionId, x.from, x.to]), [['B', 10, 10], ['A', 1, 5]]);
+  assert.deepEqual(s[1].counts, { worked: 1, failed: 1, redirect: 0, decision: 0, open: 2 });
+  assert.deepEqual(s[1].top.map((x) => x.id), ['b', 'c', 'd']);
+  assert.deepEqual(L.sessionSummaries(ls, 1).map((x) => x.sessionId), ['B']);
+  assert.deepEqual(L.sessionSummaries([...ls].reverse()), s, 'order of input does not matter');
+});
+
+test('staleTodos: nudge only with open todos past the threshold', () => {
+  const goal = { text: 'g', source: 'command', todos: [{ text: 'a', done: true }, { text: 'write tests', done: false }, { text: 'c', done: false }] };
+  assert.equal(L.staleTodos(goal, 9), 'todos unchanged for 9 turns: 2 open (next: "write tests")');
+  assert.equal(L.staleTodos(goal, 7), null);
+  assert.equal(L.staleTodos(goal, 3, 3), 'todos unchanged for 3 turns: 2 open (next: "write tests")');
+  assert.equal(L.staleTodos({ ...goal, todos: [{ text: 'a', done: true }] }, 20), null);
+  assert.equal(L.staleTodos(null, 20), null);
+});
+
+test('createJsonlReader: any split gives the same turns as a whole parse; slimEntry drops tool_result content', () => {
+  const big = { type: 'user', timestamp: ts(5), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't9', is_error: true, content: 'x'.repeat(5000) }] } };
+  const text = [...transcript, big].map((e) => JSON.stringify(e)).join('\n') + '\n{bad json\n' + JSON.stringify({ type: 'user', timestamp: ts(20), message: { role: 'user', content: 'é last 😀' } });
+  const whole = L.turnsFromTranscript(text.split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } }));
+  for (const step of [1, 2, 3, 7, 64, 1000, text.length]) {
+    const r = L.createJsonlReader();
+    const got = [];
+    for (let i = 0; i < text.length; i += step) got.push(...r.push(text.slice(i, i + step))); // splits mid-line and mid-surrogate pair
+    got.push(...r.end());
+    assert.deepEqual(L.turnsFromTranscript(got), whole, `step ${step}`);
+  }
+  assert.equal(whole.at(-1).sig.prompt, 'é last 😀');
+  const s = L.slimEntry({ ...big, uuid: 'u', cwd: '/x' });
+  assert.deepEqual(s.message.content, [{ type: 'tool_result', tool_use_id: 't9', is_error: true }]);
+  assert.equal(JSON.stringify(s).includes('xxx'), false);
+  assert.equal('uuid' in s, false);
+});
