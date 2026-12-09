@@ -86,3 +86,24 @@ test('the status line under the prompt is hidden while switchyard is loaded', as
   expect(await ui.find({ type: 'Text', text: /status line/ })).toBeUndefined()
   await ui.unmount()
 })
+
+test('@agent in the prompt goes to that agent and asks for a task', async ($, on) => {
+  const sent: unknown[] = []
+  on('agent.list', () => ({ value: [{ id: 'a7', description: 'Eval runner', type: 'eval', status: 'running' }] }) as never)
+  on('session.send', (_: unknown, e: unknown) => (sent.push(e), { isDelivered: true }) as never)
+  let seen = ''
+  on('prompt.submit', (_: unknown, e: { text: string }) => ((seen = e.text), { text: e.text }) as never)
+  await $.prompt.submit({ text: '@eval add the k^3 eval' } as never)
+  expect(sent).toHaveLength(1)
+  expect(JSON.stringify(sent[0])).toContain('add the k^3 eval')
+  expect(seen).toContain('TaskCreate')
+  expect(seen).toContain('Eval runner')
+})
+
+test('a prompt without a known @agent passes unchanged', async ($, on) => {
+  on('agent.list', () => ({ value: [] }) as never)
+  let seen = ''
+  on('prompt.submit', (_: unknown, e: { text: string }) => ((seen = e.text), { text: e.text }) as never)
+  await $.prompt.submit({ text: 'look at @src/app.ts please' } as never)
+  expect(seen).toBe('look at @src/app.ts please')
+})

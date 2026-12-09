@@ -5,6 +5,9 @@
 ### Added
 - `/switchyard:watch` opens the full TUI beside the chat inside Claude Code, so the prompt (chat, copy, undo, image paste) stays usable; `full` gives it the whole window, `close` closes it, `q` quits. No tmux or second terminal.
 - Click a session or subagent in the TUI to open its chat; click a tab label to switch tabs.
+- Hover hints in the TUI pane.
+- Message any chat from the TUI: the `› message …` bar under each chat fills Claude Code's prompt with `@agent `; chats in other sessions go through an inbox file that session's pane delivers. Standalone TUI: `i` opens a message line; bracketed paste keeps long pastes whole and shows them as one chip.
+- `@agent` mentions in the main prompt: typeahead of this session's agents; the message goes to that agent (resuming it if needed) and the main chat adds a task for it.
 - `watchOnStart` option: open the full TUI by itself when a session starts or is resumed (`claude --resume`).
 - `hideStatusLine` option (default on): the status line under the prompt is hidden while switchyard is loaded. While the full TUI is open, nothing is drawn above the prompt.
 - `scripts/switchyard.mjs --serve`: keys and size in, styled frames out, as JSON lines.

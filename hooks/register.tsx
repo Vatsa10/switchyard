@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { SwitchyardLive, SwitchyardMerge, SwitchyardTuiFrame } from '../types'
+import type { SwitchyardChatTarget, SwitchyardLive, SwitchyardMerge, SwitchyardTuiFrame } from '../types'
 import {
   HEARTBEAT_MS,
   ago,
@@ -43,6 +43,8 @@ const S = {
   openOnStart: false,
   watchOnStart: false,
   hideStatusLine: true,
+  sessionId: '',
+  cacheDir: '',
   tui: null as Awaited<ReturnType<Eng['process']['open']>>['token'] | null,
 }
 
@@ -140,10 +142,13 @@ async function startLiveFile($: Eng) {
 
 async function startSession($: Eng, cwd: string, isInteractive: boolean) {
   S.state = (await read($, live)) ?? initState()
-  S.state = reduce(S.state, { t: 'session', sessionId: await $.session.id(), cwd })
+  S.sessionId = await $.session.id()
+  S.cacheDir = (await $.env.get('XDG_CACHE_HOME')) || `${(await $.env.get('HOME')) || ''}/.cache`
+  S.state = reduce(S.state, { t: 'session', sessionId: S.sessionId, cwd })
   await update($, live, () => S.state)
   if (S.liveFile) await startLiveFile($)
   $.clock.every(5000, () => quiet(() => refreshMerges($)))
+  $.clock.every(1000, () => quiet(() => drainInbox($)))
   $.clock.every(1000, () => {
     if (S.state.pending.length || S.state.agents.some(a => a.status === 'running' || a.status === 'waiting')) safe($, () => update($, tick, n => n + 1))
   })
@@ -157,7 +162,7 @@ async function startSession($: Eng, cwd: string, isInteractive: boolean) {
 // (JSON lines) go to the full-window pane, and the pane's keys and size go back on its stdin.
 async function startTui($: Eng) {
   if (S.tui) return
-  const { token } = await $.process.open({ argv: ['node', `${$.plugin.root}/scripts/switchyard.mjs`, '--serve'], cwd: await $.session.cwd() })
+  const { token } = await $.process.open({ argv: ['node', `${$.plugin.root}/scripts/switchyard.mjs`, '--serve', '--session', S.sessionId], cwd: await $.session.cwd() })
   S.tui = token
   void pumpTui($, token).catch(() => {})
 }
@@ -172,6 +177,14 @@ async function pumpTui($: Eng, token: NonNullable<typeof S.tui>) {
       buf += piece.text
       const parts = buf.split('\n')
       buf = parts.pop() ?? ''
+      for (const l of parts.filter(x => x.startsWith('{"t":"compose"'))) {
+        const m = JSON.parse(l) as { target: SwitchyardChatTarget }
+        void compose($, m.target).catch(err => $.ui.log(`switchyard compose: ${String(err)}`, { to: 'debug' }))
+      }
+      for (const l of parts.filter(x => x.startsWith('{"t":"send"'))) {
+        const m = JSON.parse(l) as { target: SwitchyardChatTarget; text: string }
+        void deliverChat($, m.target, m.text, true).catch(err => $.ui.log(`switchyard send: ${String(err)}`, { to: 'debug' }))
+      }
       const last = parts.reverse().find(l => l.startsWith('{"t":"frame"'))
       if (last) {
         const m = JSON.parse(last) as { styles: unknown; lines: unknown }
@@ -199,6 +212,96 @@ async function stopTui($: Eng) {
   if (token) await $.process.close({ token })
   await update($, tuiOpen, () => false)
   await $.ui.close({ id: TUI })
+}
+
+// ---------- chat: the main chat, subagents, other sessions, @agent mentions ----------
+const slugOf = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40)
+
+async function agentsByMention($: Eng) {
+  const out = new Map<string, { id: string; description: string; type: string }>()
+  for (const a of await $.agent.list()) {
+    out.set(slugOf(a.description), a)
+    if (a.type && a.type !== 'general-purpose' && !out.has(slugOf(a.type))) out.set(slugOf(a.type), a)
+  }
+  // finished agents leave $.agent.list soon after, and a resumed session starts with none: this session's
+  // own subagent files name them all, and a message resumes them
+  for (const a of await sessionAgents($).catch(() => [])) if (!out.has(slugOf(a.description))) out.set(slugOf(a.description), a)
+  return out
+}
+
+async function sessionAgents($: Eng) {
+  const dir = (await $.session.info()).transcriptPath.replace(/\.jsonl$/, '') + '/subagents'
+  if (!(await $.fs.exists(dir))) return []
+  const out: { id: string; description: string; type: string }[] = []
+  for (const f of await $.fs.list(dir)) {
+    if (!f.name.endsWith('.meta.json')) continue
+    const m = JSON.parse(await $.fs.read(`${dir}/${f.name}`)) as { description?: string; agentType?: string }
+    out.push({ id: f.name.replace(/^agent-/, '').replace(/\.meta\.json$/, ''), description: m.description || 'agent', type: m.agentType || 'agent' })
+  }
+  return out
+}
+
+// "@slug rest": the agent it names, and the text without the mention. `@agent-<id>` names one by id.
+async function findMention($: Eng, text: string) {
+  const known = await agentsByMention($)
+  for (const m of text.matchAll(/(^|\s)@([a-z0-9][a-z0-9-]*)/gi)) {
+    const byId = /^agent-([a-z0-9]{8,})$/i.exec(m[2] ?? '')
+    const a = byId ? { id: byId[1] ?? '', description: `agent ${byId[1] ?? ''}`, type: 'agent' } : known.get(slugOf(m[2] ?? ''))
+    if (a) return { agent: a, text: text.replace(m[0], m[1] ?? '').trim() }
+  }
+  return null
+}
+
+// isPerson: typed by the person in this session's pane, so it may go in as their own words
+async function deliverChat($: Eng, target: SwitchyardChatTarget, raw: string, isPerson: boolean) {
+  const text = raw.trim()
+  if (!text) return
+  const mention = await findMention($, text)
+  if (mention) {
+    await $.session.send({ to: { agentId: mention.agent.id }, text: mention.text })
+    dispatch($, { t: 'note', text: `sent to @${slugOf(mention.agent.description)}` })
+    return
+  }
+  if (target && target.sessionId !== S.sessionId) {
+    // another session: its own switchyard pane delivers it
+    const file = `${S.cacheDir}/switchyard/inbox/${target.sessionId}.jsonl`
+    const old = (await $.fs.exists(file)) ? await $.fs.read(file) : ''
+    await $.fs.write(file, old + JSON.stringify({ to: target.agentId || 'main', text, ts: Date.now() }) + '\n')
+    return
+  }
+  if (target?.agentId) {
+    await $.session.send({ to: { agentId: target.agentId }, text })
+    dispatch($, { t: 'note', text: `sent to agent: ${target.title}` })
+    return
+  }
+  await $.prompt.submit(isPerson ? { text, asUser: true } : { text: `Message from the switchyard TUI: ${text}` })
+}
+
+// The pane's message bar: Claude Code's own prompt is the box (paste, images, undo, copy all native).
+async function compose($: Eng, target: SwitchyardChatTarget) {
+  if (!target?.agentId) {
+    $.ui.toast('Type in the prompt below: it goes to the main chat.')
+    return
+  }
+  const id = target.agentId
+  const slug = [...(await agentsByMention($))].find(([, a]) => a.id === id)?.[0] ?? `agent-${id}`
+  await $.prompt.fill({ text: `@${slug} `, mode: 'replace' })
+  $.ui.toast(`Type your message in the prompt: it goes to agent "${target.title}".`)
+}
+
+// The standalone TUI (another terminal) writes here; this session delivers what is for it.
+async function drainInbox($: Eng) {
+  const file = `${S.cacheDir}/switchyard/inbox/${S.sessionId}.jsonl`
+  if (!(await $.fs.exists(file))) return
+  const work = `${file}.work`
+  await $.fs.rename(file, work)
+  const text = await $.fs.read(work)
+  await $.fs.remove(work)
+  for (const line of text.split('\n')) {
+    if (!line.trim()) continue
+    const m = JSON.parse(line) as { to: string; text: string }
+    await deliverChat($, { sessionId: S.sessionId, agentId: m.to === 'main' ? null : m.to, title: m.to }, m.text, false)
+  }
 }
 
 async function rows($: Eng): Promise<Data | null> {
@@ -386,6 +489,30 @@ export const register: Register = (on, options) => {
     return next({ ...e, props: { ...e.props, rows: [] } })
   })
 
+  // @agent in the main prompt: typeahead of this session's agents, and on submit the message goes to that agent
+  on('prompt.autocomplete', { token: /^@/ }, async ($, e, next) => {
+    const r = await next(e)
+    const q = slugOf(e.token.slice(1))
+    const rows = [...(await agentsByMention($))]
+      .filter(([slug]) => slug.startsWith(q))
+      .slice(0, 8)
+      .map(([slug, a]) => ({ text: `@${slug} `, label: `@${slug}`, description: `agent · ${a.type} · ${a.description}` }))
+    return { suggestions: [...r.suggestions, ...rows] }
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    let m: Awaited<ReturnType<typeof findMention>> = null
+    try {
+      m = e.text.includes('@') ? await findMention($, e.text) : null
+      if (m) await $.session.send({ to: { agentId: m.agent.id }, text: m.text })
+    } catch {
+      m = null
+    }
+    if (!m) return next(e)
+    const note = `\n\n[switchyard: the message above was delivered to agent "${m.agent.description}" (${m.agent.id}). Add it to your task list (TaskCreate, or TodoWrite if that is what you have), subject "${m.agent.description}: ${m.text.slice(0, 60).replace(/"/g, "'")}", so it is tracked. Do not send it again.]`
+    return next({ ...e, text: e.text + note })
+  }).catch(($, e, next) => next(e))
+
   on('ui.message', async ($, e, next) => {
     const token = S.tui
     if (token && e.element === 'tui') void $.process.send({ token, text: JSON.stringify(e.data) + '\n' }).catch(() => {})
@@ -396,7 +523,7 @@ export const register: Register = (on, options) => {
     if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
     const { Client } = $.ui.resolve(e)
     const frame = await read($, tuiFrame)
-    return <Client key="tui" module="./tui-client.tsx" props={frame} flexGrow={1} height="100%" autoFocus />
+    return <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 30)} autoFocus />
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {

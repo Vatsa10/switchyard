@@ -362,5 +362,43 @@ test('--serve: size and keys in as JSON lines, styled frames out', async () => {
     const tabsRow = text(frames.at(-1))[3];
     p.stdin.write(JSON.stringify({ click: [tabsRow.indexOf('6 timeline') + 1, 3] }) + '\n');
     await until((f) => /\[6 timeline\]/.test(text(f)[3]));
+    // hover: a hint for the row under the pointer
+    p.stdin.write(JSON.stringify({ hover: [6, y] }) + '\n');
+    await until((f) => text(f).at(-1).startsWith('click open the chat of agent "Dummy failing job"'));
+    // chat: i opens a box for the selected chat; a paste shows as a chip; enter sends to the pane
+    p.stdin.write('{"key":"i"}\n' + JSON.stringify({ key: '\x1b[200~line one\nline two\x1b[201~' }) + '\n');
+    await until((f) => /^message Dummy failing job › \[pasted 2 lines · 17 chars\]/.test(text(f).at(-1)));
+    const sent = new Promise((res) => p.stdout.on('data', (d) => { const l = String(d).split('\n').find((x) => x.startsWith('{"t":"send"')); if (l) res(JSON.parse(l)); }));
+    p.stdin.write('{"key":"return"}\n');
+    const m = await sent;
+    assert.deepEqual([m.target.agentId, m.target.sessionId, m.text], ['a00000000000000b2', SID, 'line one\nline two']);
+  } finally { p.kill(); }
+});
+
+test('standalone chat goes to the session inbox', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'switchyard-inbox-'));
+  const out = execFileSync('node', ['-e', `import('${SCRIPT}').then((sy) => console.log(sy.strip(sy.sendChat({ sessionId: 'S1', agentId: 'a9', title: 'Dummy agent' }, 'hello'))))`],
+    { env: { ...process.env, XDG_CACHE_HOME: dir }, encoding: 'utf8' });
+  assert.match(out, /sent to Dummy agent/);
+  const line = JSON.parse(fs.readFileSync(path.join(dir, 'switchyard', 'inbox', 'S1.jsonl'), 'utf8'));
+  assert.deepEqual([line.to, line.text], ['a9', 'hello']);
+});
+
+test('--serve: the message bar under a chat of its own session asks the pane to compose in the prompt', async () => {
+  const { spawn } = await import('node:child_process');
+  const fx = realFixture();
+  const p = spawn('node', [SCRIPT, '--serve', '--no-ai', '--no-worker', '--cwd', fx.repo, '--session', SID],
+    { env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj, XDG_CACHE_HOME: path.join(fx.proj, '..', 'cache') } });
+  const out = []; let buf = '';
+  p.stdout.on('data', (d) => { buf += d; const parts = buf.split('\n'); buf = parts.pop(); for (const l of parts) out.push(JSON.parse(l)); });
+  const text = (f) => f.lines.map((r) => r.map((x) => x[0]).join(''));
+  const until = async (fn) => { for (let i = 0; i < 100; i++) { const m = out.find(fn); if (m) return m; await new Promise((r) => setTimeout(r, 50)); } assert.fail('nothing matched'); };
+  try {
+    p.stdin.write('{"size":[110,26]}\n{"key":"down"}\n{"key":"2"}\n');
+    const f = await until((m) => m.t === 'frame' && /\[2 trace\]/.test(text(m)[3]) && text(m).some((l) => l.includes('› message agent "Dummy sync job"')));
+    const y = text(f).findIndex((l) => l.includes('› message agent'));
+    p.stdin.write(JSON.stringify({ click: [80, y] }) + '\n');
+    const c = await until((m) => m.t === 'compose');
+    assert.deepEqual([c.target.sessionId, c.target.agentId], [SID, 'a00000000000000s0']);
   } finally { p.kill(); }
 });

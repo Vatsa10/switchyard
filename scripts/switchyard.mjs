@@ -28,6 +28,7 @@ const ONCE = flag('--once');
 // stdout, for the full-window pane the plugin's mod draws inside Claude Code.
 const SERVE = flag('--serve');
 const serveSize = { W: 120, H: 40 };
+const OWN_SESSION = opt('--session', null); // --serve: the Claude Code session the pane runs in
 try { fs.mkdirSync(CACHE, { recursive: true }); } catch {}
 
 // ---------------- colours (Claude Code CLI palette) ----------------
@@ -815,6 +816,28 @@ function attentionBar() {
   if (waiting) items.push(Y(`◷ ${waiting} waiting on agents`));
   return O(bold('needs you ')) + (items.length ? items.join(D('   ')) : D('nothing right now'));
 }
+// Who a message typed in the TUI goes to: the selected session's main chat, or the selected subagent.
+function chatTarget(n = selNode()) {
+  if (!n) return null;
+  let root = n; while (root.parent) root = root.parent;
+  const sessionId = root.T?.id;
+  if (!sessionId) return null;
+  if (n.kind === 'session') return { sessionId, agentId: null, title: n.title };
+  const agentId = n.T?.id?.replace(/^agent-/, '') || n.call?.step?.tur?.agentId || null;
+  return agentId ? { sessionId, agentId, title: n.title } : null;
+}
+// Messages for a session go to its inbox file; that session's switchyard mod delivers them.
+const INBOX_DIR = path.join(CACHE, 'inbox');
+function sendChat(target, text) {
+  if (!target || !text.trim()) return R('nothing to send');
+  try {
+    fs.mkdirSync(INBOX_DIR, { recursive: true });
+    fs.appendFileSync(path.join(INBOX_DIR, target.sessionId + '.jsonl'), JSON.stringify({ to: target.agentId || 'main', text, ts: Date.now() }) + '\n');
+    return G(`sent to ${target.agentId ? target.title : 'the main chat'}`) + D(' (delivered by that session\'s switchyard pane)');
+  } catch (e) { return R('could not send: ' + e.message); }
+}
+// A long or multi-line paste shows as one chip; the whole text is still sent.
+const shownInput = (t) => { const nl = t.split('\n').length; return nl > 1 || t.length > 200 ? D(`[pasted ${nl} lines · ${t.length} chars] `) + t.split('\n').at(-1).slice(-60) : t; };
 function frame(W, H) {
   const lines = [];
   const main = nodes.find((n) => n.kind === 'session');
@@ -856,14 +879,16 @@ function frame(W, H) {
     const label = n.kind === 'session' ? Wh(n.title) : n.title;
     const row = `${ind}${ic} ${label}${n.call?.iso ? P(' ⎇') : ''}${el}`;
     leftKeys.push(n.key);
-    if (n.key === ui.sel) { selRowIdx.i = left.length; left.push(selBg(fit(O('▌') + row, LW))); } else left.push(' ' + row);
+    if (n.key === ui.sel) { selRowIdx.i = left.length; left.push(selBg(fit(O('▌') + row, LW))); }
+    else if (ui.hover && ui.hover.key === n.key) left.push(selBg(fit(D('▏') + row, LW)));
+    else left.push(' ' + row);
   }
   if (!vis.length) left.push(D(ui.filter || ui.attention ? ' no matches' : ' no sessions'));
   ui.treeTop = Math.min(Math.max(0, ui.treeTop || 0), Math.max(0, left.length - bodyH));
   if (selRowIdx.i < ui.treeTop) ui.treeTop = selRowIdx.i;
   if (selRowIdx.i >= ui.treeTop + bodyH) ui.treeTop = selRowIdx.i - bodyH + 1;
   const leftShown = left.slice(ui.treeTop, ui.treeTop + bodyH);
-  ui.hit = { LW, treeKeys: leftKeys.slice(ui.treeTop, ui.treeTop + bodyH), top: 3 }; // for clicks
+  ui.hit = { LW, treeKeys: leftKeys.slice(ui.treeTop, ui.treeTop + bodyH), top: 3 }; // for clicks and hover
   // right: tabs + content
   const n = selNode();
   const tabs = VIEWS.map((v, i) => v === ui.view ? O(bold(`[${i + 1} ${v}]`)) : D(` ${i + 1} ${v} `)).join(' ');
@@ -876,7 +901,8 @@ function frame(W, H) {
   else if (ui.view === 'merge') content = mergeLines(cw);
   else if (ui.view === 'graph') content = graphLines(cw);
   else content = timelineLines(cw);
-  const ch = bodyH - 1;
+  const bar = ui.view === 'trace' ? chatTarget(n) : null; // the message bar under a chat
+  const ch = bodyH - 1 - (bar ? 3 : 0);
   const maxScroll = Math.max(0, content.length - ch);
   if (ui.view === 'trace' && ui.follow) ui.scroll.trace = maxScroll;
   if (ui.view === 'trace' && idx && ui.cursor.trace >= 0 && ui.ensureCursor) {
@@ -888,18 +914,27 @@ function frame(W, H) {
   ui.maxScroll = maxScroll; ui.pageH = ch;
   const shown = content.slice(ui.scroll[ui.view], ui.scroll[ui.view] + ch);
   right.push(...shown);
+  if (bar) {
+    while (right.length < 1 + ch) right.push('');
+    const label = `message ${bar.agentId ? 'agent "' + bar.title.slice(0, 40) + '"' : 'the main chat'}`;
+    const hint = SERVE && bar.sessionId === OWN_SESSION ? ' · click or press i, then type in the prompt' : ' · click or press i';
+    right.push(O('╭' + '─'.repeat(Math.max(0, cw - 2)) + '╮'), O('│ ') + fit(O(bold('› ')) + Wh(label) + D(hint), Math.max(0, cw - 4)) + O(' │'), O('╰' + '─'.repeat(Math.max(0, cw - 2)) + '╯'));
+    ui.chatRow = 1 + ch;
+  } else ui.chatRow = -1;
   const pct = maxScroll ? D(` ${Math.round(ui.scroll[ui.view] / maxScroll * 100)}%`) : '';
   for (let i = 0; i < bodyH; i++) {
     const l = LW ? fit(leftShown[i] || '', LW) + D(' │ ') : ' ';
     lines.push(l + fit(right[i] || '', RW));
   }
   lines.push(D('─'.repeat(Math.max(0, W - vlen(pct) - 1))) + pct);
-  if (ui.input != null) lines.push(O(ui.input.kind === 'filter' ? 'filter agents › ' : 'search trace › ') + ui.input.text + '█' + D('   enter apply · esc cancel'));
+  if (ui.input?.kind === 'chat') lines.push(O(bold(`message ${ui.input.target.agentId ? ui.input.target.title.slice(0, 40) : 'main chat'} › `)) + shownInput(ui.input.text) + '█' + D('   enter send · esc cancel'));
+  else if (ui.input != null) lines.push(O(ui.input.kind === 'filter' ? 'filter agents › ' : 'search trace › ') + ui.input.text + '█' + D('   enter apply · esc cancel'));
+  else if (ui.hover?.hint) lines.push(O('click ') + D(ui.hover.hint));
   else if (ui.confirm) lines.push(Y(ui.confirm.text) + D('  y / n'));
   else if (ui.msg) lines.push(ui.msg);
   else {
     const k = (a, b) => O(a) + ' ' + D(b);
-    lines.push([k('↑↓', 'select'), k('1-6/tab', 'view'), k('[ ]', 'step'), k('enter', 'expand'), k('t', ui.tools ? 'hide tools' : 'show tools'), k('f', ui.follow ? 'follow on' : 'follow off'), k('s', 'summarize'), k('a', ui.attention ? 'all' : 'attention'), k('/', 'filter'), k('?', 'search'), k('w', 'group'), k('S', 'scope'), k('z', 'zoom'), k('esc', 'main'), k('q', 'quit')].join('  '));
+    lines.push([k('i', 'message'), k('↑↓', 'select'), k('1-6/tab', 'view'), k('[ ]', 'step'), k('enter', 'expand'), k('t', ui.tools ? 'hide tools' : 'show tools'), k('f', ui.follow ? 'follow on' : 'follow off'), k('s', 'summarize'), k('a', ui.attention ? 'all' : 'attention'), k('/', 'filter'), k('?', 'search'), k('w', 'group'), k('S', 'scope'), k('z', 'zoom'), k('esc', 'main'), k('q', 'quit')].join('  '));
   }
   return lines.slice(0, H);
 }
@@ -935,7 +970,7 @@ function toRuns(lines) {
 function draw() {
   if (SERVE) {
     const f = toRuns(frame(serveSize.W, serveSize.H).map((l) => fit(l, serveSize.W)));
-    let msg = JSON.stringify({ t: 'frame', ...f });
+    let msg = JSON.stringify({ t: 'frame', ...f, sel: chatTarget() });
     if (msg.length > 90000) msg = JSON.stringify({ t: 'frame', styles: [[null, false, false, false]], lines: f.lines.map((r) => [[r.map((x) => x[0]).join(''), 0]]) }); // the pane's 100k limit
     if (msg !== prevFrame[0]) { prevFrame = [msg]; process.stdout.write(msg + '\n'); }
     return;
@@ -1002,12 +1037,22 @@ function startParser() {
 function rebuild(msg = {}) { if (parser) parser.postMessage(msg); else buildTree(); }
 function tick() { frameNo++; if (!parser) buildTree(); draw(); }
 
+// Message the selected chat: in the pane, for a chat of its own session, Claude Code's prompt is the box
+// (the pane fills it with @agent); otherwise the TUI's own input line, delivered through the inbox.
+function chatAction() {
+  const target = chatTarget();
+  if (!target) { ui.msg = Y('select a session or agent to message'); return; }
+  ui.view = 'trace';
+  if (SERVE && target.sessionId === OWN_SESSION) { process.stdout.write(JSON.stringify({ t: 'compose', target }) + '\n'); ui.msg = O('type your message in the prompt below'); return; }
+  ui.input = { kind: 'chat', text: '', target };
+}
 // A click at cell (x, y) of the last frame: a tree row opens that session's or agent's chat (trace);
 // a tab label switches to that tab.
 function clickAt(x, y) {
   const h = ui.hit; if (!h) return;
   const row = y - h.top;
   if (row < 0) return;
+  if (ui.chatRow >= 0 && row >= ui.chatRow && row <= ui.chatRow + 2 && x > h.LW) { chatAction(); return; }
   if (h.LW && x < h.LW) {
     const key = h.treeKeys[row]; if (!key) return;
     ui.sel = key; ui.view = 'trace'; ui.follow = true; ui.cursor.trace = -1; ui.scroll.summary = 0; ui.scroll.diff = 0;
@@ -1018,8 +1063,23 @@ function clickAt(x, y) {
     for (const v of VIEWS) { const len = v.length + 4; if (x >= pos && x < pos + len) { ui.view = v; return; } pos += len + 1; }
   }
 }
+function hoverAt(x, y) {
+  const h = ui.hit; ui.hover = null; if (!h) return;
+  const row = y - h.top;
+  if (row < 0) return;
+  if (ui.chatRow >= 0 && row >= ui.chatRow && row <= ui.chatRow + 2 && x > h.LW) { ui.hover = { hint: 'write a message to this chat' }; return; }
+  if (h.LW && x < h.LW) {
+    const key = h.treeKeys[row], n = key && byKey.get(key);
+    if (n) ui.hover = { key, hint: `open the chat of ${n.kind === 'session' ? 'session' : 'agent'} "${n.title.slice(0, 50)}" · ${stLabel(n)}${n.start ? ' · ' + fmtDur((n.end || Date.now()) - n.start) : ''}` };
+    return;
+  }
+  if (row === 0) {
+    let pos = h.LW ? h.LW + 3 : 1;
+    for (const v of VIEWS) { const len = v.length + 4; if (x >= pos && x < pos + len) { ui.hover = { hint: `${v} tab` }; return; } pos += len + 1; }
+  }
+}
 const IS_MAIN = isMainThread && (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-export { clickAt, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
+export { clickAt, hoverAt, chatTarget, sendChat, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
     buildTree();
@@ -1048,7 +1108,9 @@ if (IS_MAIN) {
       for (const line of parts) {
         let m; try { m = JSON.parse(line); } catch { continue; }
         if (m.size) { serveSize.W = Math.max(40, m.size[0] | 0); serveSize.H = Math.max(10, m.size[1] | 0); prevFrame = []; draw(); }
-        if (Array.isArray(m.click)) { clickAt(m.click[0] | 0, m.click[1] | 0); draw(); }
+        if (Array.isArray(m.click)) { ui.hover = null; clickAt(m.click[0] | 0, m.click[1] | 0); draw(); }
+        if (Array.isArray(m.hover)) { hoverAt(m.hover[0] | 0, m.hover[1] | 0); draw(); }
+        if (m.leave) { ui.hover = null; draw(); }
         if (typeof m.key === 'string') {
           const k = m.ctrl && m.key.length === 1 ? String.fromCharCode(m.key.toLowerCase().charCodeAt(0) - 96) : m.shift && m.key === 'tab' ? '\x1b[Z' : KEYS[m.key] ?? m.key;
           onKey(k);
@@ -1057,9 +1119,9 @@ if (IS_MAIN) {
     });
     process.stdin.on('end', () => process.exit(0)); // the pane went away
   } else {
-    const restore = () => { process.stdout.write('\x1b[?25h\x1b[?1049l'); try { process.stdin.setRawMode(false); } catch {} };
+    const restore = () => { process.stdout.write('\x1b[?2004l\x1b[?25h\x1b[?1049l'); try { process.stdin.setRawMode(false); } catch {} };
     process.on('exit', restore);
-    process.stdout.write('\x1b[?1049h\x1b[?25l'); clearScreen();
+    process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[?2004h'); clearScreen(); // 2004: bracketed paste
     process.stdin.setRawMode(true);
     process.stdout.on('resize', () => { clearScreen(); draw(); });
   }
@@ -1083,8 +1145,20 @@ if (IS_MAIN) {
   if (!SERVE) process.stdin.on('data', onKey);
   function onKey(key) {
     ui.msg = '';
+    if (key.startsWith('\x1b[200~') || ui.pasting) { // bracketed paste, possibly split across reads; newlines kept
+      if (!ui.input) { const target = chatTarget(); if (!target) { ui.msg = Y('select a session or agent to message'); ui.pasting = !key.includes('\x1b[201~'); return draw(); } ui.input = { kind: 'chat', text: '', target }; }
+      ui.pasting = !key.includes('\x1b[201~');
+      ui.input.text += key.replace('\x1b[200~', '').replace('\x1b[201~', '').replace(/\r\n?/g, '\n');
+      return draw();
+    }
     if (ui.input) {
       const inp = ui.input;
+      if (key === '\r' && inp.kind === 'chat') {
+        ui.input = null;
+        if (SERVE) { process.stdout.write(JSON.stringify({ t: 'send', target: inp.target, text: inp.text }) + '\n'); ui.msg = D('sending…'); } // the pane delivers it
+        else ui.msg = sendChat(inp.target, inp.text);
+        return draw();
+      }
       if (key === '\r') { if (inp.kind === 'filter') ui.filter = inp.text; else { ui.traceQ = inp.text; jumpSearch(1); } ui.input = null; }
       else if (key === '\x1b') ui.input = null;
       else if (key === '\x7f' || key === '\b') inp.text = inp.text.slice(0, -1);
@@ -1134,6 +1208,7 @@ if (IS_MAIN) {
       case 'S': scope = scope === 'repo' ? 'current' : 'repo'; rebuild({ scope }); break;
       case 's': { const n = selNode(); if (!AI) ui.msg = Y('AI summaries are off (SWITCHYARD_AI=0)'); else if (aiMissing) ui.msg = R('claude CLI not found on PATH'); else if (aiBusy) ui.msg = D('a summary is already running'); else if (n?.T) { ui.view = 'summary'; maybeSummarize(n, true); } break; }
       case '/': ui.input = { kind: 'filter', text: ui.filter }; break;
+      case 'i': chatAction(); break;
       case '?': ui.input = { kind: 'search', text: ui.traceQ }; ui.view = 'trace'; break;
       case 'n': jumpSearch(1); break;
       case 'N': jumpSearch(-1); break;

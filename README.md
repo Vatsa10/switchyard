@@ -16,9 +16,13 @@ Three parts:
 ## Full TUI inside Claude Code
 `/switchyard:watch` opens the whole TUI (tree, all 6 tabs, every key) beside the chat, inside Claude Code: no second terminal, no tmux. The prompt stays Claude Code's own and stays in view, so chatting, copy, undo and image paste work as always.
 
-- **Click** a session or subagent in the tree to open its chat (the trace tab); click a tab label to switch tabs.
+- **Click** a session or subagent in the tree to open its chat (the trace tab); click a tab label to switch tabs. **Hover** a row or tab for a hint of what a click does.
+- **Message a chat**: every chat ends in an orange `› message …` bar. Click it (or press `i`) and Claude Code's own prompt becomes the box: for a subagent it is filled with `@that-agent `, so paste (long pastes collapse as usual), images, undo and copy all work as always. The message goes to that agent; the main chat adds it to its task list. For a chat in another session, the TUI's own input line sends it there (that session's pane delivers it).
 - **Keys**: click the TUI to give it the keys; **Esc** gives them back to the prompt. Claude Code keeps Tab there, so switch tabs with `1`–`6`. **q** quits the TUI.
 - `/switchyard:watch full` gives it the whole window; `/switchyard:watch close` closes it.
+
+### @agent mentions
+In the main prompt, `@` offers this session's subagents (running, finished, and from before a resume) by name, e.g. `@eval-runner`. `@eval-runner add the k^3 eval` sends `add the k^3 eval` to that agent (resuming it if it had finished), and the main chat is asked to add it to its task list so it is tracked. A finished agent is matched from the session's own `subagents/*.meta.json`.
 
 While the TUI is open nothing else is drawn above the prompt. While switchyard is loaded the status line under the prompt (claude-hud or any other) is hidden, because the band above the prompt shows the same; turn that off with the `hideStatusLine` option.
 

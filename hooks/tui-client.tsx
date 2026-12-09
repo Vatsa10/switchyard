@@ -16,6 +16,8 @@ const Tui: ClientModule<JsonValue, Local> = (props, surface) => {
     // a left click on a tree row opens that agent's chat; on a tab label, that tab
     surface.onPointer(p => {
       if (p.type === 'down' && (p.button ?? 'left') === 'left') surface.post({ click: [p.x, p.y] })
+      else if (p.type === 'move' && !p.button) surface.post({ hover: [p.x, p.y] }) // one post per frame at most
+      else if (p.type === 'leave') surface.post({ leave: true })
     })
   }
   if (surface.columns > 0 && surface.state?.size !== size) {

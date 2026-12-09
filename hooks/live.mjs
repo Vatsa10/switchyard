@@ -83,6 +83,7 @@ export function reduce(s, ev) {
       if (!a) return s;
       return log(setAgent(s, (x) => x === a, (x) => ({ ...x, status, endedAt: now })), now, `agent ${status === 'done' ? 'done' : ev.status}: ${a.desc}`);
     }
+    case 'note': return log(s, now, ev.text);
     default: return s;
   }
 }
