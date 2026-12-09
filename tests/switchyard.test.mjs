@@ -365,9 +365,9 @@ test('--serve: size and keys in as JSON lines, styled frames out', async () => {
     // hover: a hint for the row under the pointer
     p.stdin.write(JSON.stringify({ hover: [6, y] }) + '\n');
     await until((f) => text(f).at(-1).startsWith('click open the chat of agent "Dummy failing job"'));
-    // chat: i opens a box for the selected chat; a paste shows as a chip; enter sends to the pane
+    // chat: i opens a line for the selected chat; a short paste keeps its line breaks as ↵; enter sends to the pane
     p.stdin.write('{"key":"i"}\n' + JSON.stringify({ key: '\x1b[200~line one\nline two\x1b[201~' }) + '\n');
-    await until((f) => /^message Dummy failing job › \[pasted 2 lines · 17 chars\]/.test(text(f).at(-1)));
+    await until((f) => /^message Dummy failing job › line one ↵ line two/.test(text(f).at(-1)));
     const sent = new Promise((res) => p.stdout.on('data', (d) => { const l = String(d).split('\n').find((x) => x.startsWith('{"t":"send"')); if (l) res(JSON.parse(l)); }));
     p.stdin.write('{"key":"return"}\n');
     const m = await sent;
@@ -400,5 +400,62 @@ test('--serve: the message bar under a chat of its own session asks the pane to 
     p.stdin.write(JSON.stringify({ click: [80, y] }) + '\n');
     const c = await until((m) => m.t === 'compose');
     assert.deepEqual([c.target.sessionId, c.target.agentId], [SID, 'a00000000000000s0']);
+  } finally { p.kill(); }
+});
+
+test('file names: hyperlinks keep widths right, and a click resolves the file it landed on', () => {
+  const l = `\x1b]8;;vscode://file/a/b.js\x1b\\b.js\x1b]8;;\x1b\\`;
+  assert.equal(sy.vlen('x ' + l), 6);
+  assert.equal(sy.strip(sy.fit(l + ' tail', 4)), 'b.j…');
+  assert.equal(sy.editorUrl('/r/x.js', 12), 'vscode://file/r/x.js:12');
+  const T = sy.newT('/t.jsonl', 'agent');
+  T.files.set('/repo/src/limiter.js', { add: 1, del: 0 });
+  const n = { T, wt: { path: '/repo' } };
+  const line = '  TOOL   20:20  Edit  src/limiter.js 2s';
+  assert.deepEqual(sy.fileAt(line, line.indexOf('limiter') , n), { path: '/repo/src/limiter.js', line: null });
+  assert.deepEqual(sy.fileAt('see src/limiter.js:42', 10, n), { path: '/repo/src/limiter.js', line: 42 });
+  assert.equal(sy.fileAt(line, 3, n), null, 'not on a file name');
+});
+
+test('--serve: a double-click on a file name asks the pane to open it in the editor', async () => {
+  const { spawn } = await import('node:child_process');
+  const fx = realFixture();
+  const p = spawn('node', [SCRIPT, '--serve', '--no-ai', '--no-worker', '--cwd', fx.repo],
+    { env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj, XDG_CACHE_HOME: path.join(fx.proj, '..', 'cache'), SWITCHYARD_EDITOR: 'code' } });
+  const out = []; let buf = '';
+  p.stdout.on('data', (d) => { buf += d; const parts = buf.split('\n'); buf = parts.pop(); for (const l of parts) out.push(JSON.parse(l)); });
+  const text = (f) => f.lines.map((r) => r.map((x) => x[0]).join(''));
+  const until = async (fn) => { for (let i = 0; i < 100; i++) { const m = [...out].reverse().find(fn); if (m) return m; await new Promise((r) => setTimeout(r, 50)); } assert.fail('nothing matched'); };
+  try {
+    // the background agent edited src/x.js in its worktree; open its trace and double-click the file name
+    p.stdin.write('{"size":[150,30]}\n');
+    const f0 = await until((m) => m.t === 'frame' && text(m).some((l) => l.includes('Dummy background job')));
+    const row = text(f0).findIndex((l, i) => i > 2 && l.split('│')[0].includes('Dummy background job'));
+    p.stdin.write(JSON.stringify({ click: [6, row] }) + '\n');
+    const f1 = await until((m) => m.t === 'frame' && text(m).some((l) => l.includes('Edit') && l.includes('x.js')));
+    const y = text(f1).findIndex((l) => l.includes('Edit') && l.includes('x.js'));
+    p.stdin.write(JSON.stringify({ open: [text(f1)[y].indexOf('x.js') + 1, y] }) + '\n');
+    const o = await until((m) => m.t === 'open');
+    assert.ok(o.path.endsWith('/.claude/worktrees/agent-a1/src/x.js'), o.path);
+    assert.equal(o.editor, 'code');
+  } finally { p.kill(); }
+});
+
+test('--serve: the chat line edits like Claude Code\'s prompt', async () => {
+  const { spawn } = await import('node:child_process');
+  const fx = realFixture();
+  const p = spawn('node', [SCRIPT, '--serve', '--no-ai', '--no-worker', '--cwd', fx.repo], { env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj, XDG_CACHE_HOME: path.join(fx.proj, '..', 'cache') } });
+  const out = []; let buf = '';
+  p.stdout.on('data', (d) => { buf += d; const parts = buf.split('\n'); buf = parts.pop(); for (const l of parts) out.push(JSON.parse(l)); });
+  const until = async (fn) => { for (let i = 0; i < 100; i++) { const m = [...out].reverse().find(fn); if (m) return m; await new Promise((r) => setTimeout(r, 50)); } assert.fail('nothing matched'); };
+  const keys = (...ks) => p.stdin.write(ks.map((k) => JSON.stringify({ key: k })).join('\n') + '\n');
+  try {
+    p.stdin.write('{"size":[120,30]}\n');
+    await until((m) => m.t === 'frame');
+    keys('i', ...'first', '\x1b\r', ...'second wrong', '\x17', ...'line\\', 'return', ...'third');
+    await new Promise((r) => setTimeout(r, 300));
+    keys('return');
+    const s = await until((m) => m.t === 'send');
+    assert.equal(s.text, 'first\nsecond line\nthird');
   } finally { p.kill(); }
 });

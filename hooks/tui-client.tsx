@@ -14,8 +14,16 @@ const Tui: ClientModule<JsonValue, Local> = (props, surface) => {
   if (!surface.state) {
     surface.onKey(k => surface.post({ key: k.key, ...(k.ctrl && { ctrl: true }), ...(k.shift && { shift: true }) }))
     // a left click on a tree row opens that agent's chat; on a tab label, that tab
+    let last = { at: 0, x: -9, y: -9 } // the previous press, to spot a double-click
     surface.onPointer(p => {
-      if (p.type === 'down' && (p.button ?? 'left') === 'left') surface.post({ click: [p.x, p.y] })
+      if (p.type === 'down' && (p.button ?? 'left') === 'left') {
+        const now = Date.now()
+        const isDouble = now - last.at < 450 && p.y === last.y && Math.abs(p.x - last.x) <= 2
+        last = { at: now, x: p.x, y: p.y }
+        // double-click, or Ctrl/Alt+click (the pane never sees Cmd), opens the file under the pointer
+        if (isDouble || p.ctrl || p.alt) surface.post({ open: [p.x, p.y] })
+        else surface.post({ click: [p.x, p.y] })
+      }
       else if (p.type === 'move' && !p.button) surface.post({ hover: [p.x, p.y] }) // one post per frame at most
       else if (p.type === 'leave') surface.post({ leave: true })
     })

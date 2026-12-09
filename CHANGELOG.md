@@ -3,6 +3,10 @@
 ## 0.6.0 (2026-12-09)
 
 ### Added
+- `/switchyard:watch` opens full screen by default, with Claude Code's own text field under the TUI as the chat box: Enter sends to the selected chat, new lines, paste and platform editing keys work as in the prompt; replies show in the TUI's trace. `dock` puts it beside the chat.
+- Open files in your editor: double-click (or Ctrl/Alt+click) a file name in the pane, Cmd+click it in a terminal (OSC 8 links). `SWITCHYARD_EDITOR` picks the editor (default `code`, which jumps to the line).
+- The standalone TUI's message line edits like the prompt: Shift/Alt+Enter or `\`+Enter for a new line, word delete, line clear.
+- Landing page on GitHub Pages (docs/index.html) with the playable TUI; README rewritten.
 - `/switchyard:watch` opens the full TUI beside the chat inside Claude Code, so the prompt (chat, copy, undo, image paste) stays usable; `full` gives it the whole window, `close` closes it, `q` quits. No tmux or second terminal.
 - Click a session or subagent in the TUI to open its chat; click a tab label to switch tabs.
 - Hover hints in the TUI pane.

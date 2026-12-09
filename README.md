@@ -22,7 +22,7 @@ Requires Node 18+ and git. No npm dependencies.
 
 | Where | How |
 |---|---|
-| Inside Claude Code | `/switchyard:watch` opens the full TUI beside the chat (`full` for the whole window, `close` to close) |
+| Inside Claude Code | `/switchyard:watch` opens the TUI full screen with a chat box under it (`dock` puts it beside the chat, `close` closes it) |
 | Above the prompt | A band shows context, cost, rate limits, agents and what needs you. It's on by default |
 | A second terminal | `node scripts/switchyard.mjs` at the repo root |
 | Status line | `/switchyard:setup` |
@@ -32,7 +32,8 @@ Requires Node 18+ and git. No npm dependencies.
 - **Needs-you bar**: permission checks waiting on you (with how long), failed agents, worktrees ready to merge.
 - **One tree** of every session and the agents it launched, nested, across all worktrees.
 - **Six tabs per agent**: summary, trace (its chat), diff, merge, graph, timeline.
-- **Talk to any agent**: click a chat's `› message` bar, or type `@agent-name` in the prompt. The message goes to that agent and the main chat adds it as a task.
+- **Talk to any agent**: type in the chat box under the TUI to message the selected chat, or `@agent-name` in the prompt. Enter sends; new lines, paste and your platform's editing keys work as in Claude Code's prompt. A message to an agent is also added to the main chat's tasks.
+- **Open files**: double-click a file name (or Ctrl/Alt+click) inside Claude Code, Cmd+click it in a terminal, and it opens in your editor (`SWITCHYARD_EDITOR`, default `code`).
 - **Live numbers**: real cost, context and rate limits from the session, credentials masked everywhere.
 - **Loop mode**: `/switchyard:loop <task>` runs a task as a measured, gated graph of subagents.
 
@@ -42,7 +43,7 @@ Requires Node 18+ and git. No npm dependencies.
 |---|---|
 | `↑` `↓` / `j` `k`, click | select a session or agent |
 | `1`–`6` | summary · trace · diff · merge · graph · timeline |
-| `i`, or click the message bar | message the selected chat |
+| `i`, or click the message bar | message the selected chat (Enter sends · Shift/Alt+Enter or `\`+Enter new line) |
 | `enter` | trace: expand a step · merge: merge the worktree (asks first) |
 | `[` `]` | move step by step in the trace |
 | `/` · `?` `n` `N` | filter the tree · search the trace |
@@ -61,7 +62,7 @@ Set with `/plugin configure switchyard@<marketplace>`:
 | `openOnStart` | `false` | open the small pane on start |
 | `liveFile` | `true` | write the live file the TUI reads |
 
-Terminal flags: `--since <hours>` (default 24), `--cwd <repo>`, `--no-ai`. Env: `SWITCHYARD_AI=0`, `SWITCHYARD_MODEL`.
+Terminal flags: `--since <hours>` (default 24), `--cwd <repo>`, `--no-ai`. Env: `SWITCHYARD_EDITOR` (default `code`), `SWITCHYARD_AI=0`, `SWITCHYARD_MODEL`.
 
 ## How it works
 

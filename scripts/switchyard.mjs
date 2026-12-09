@@ -41,8 +41,8 @@ const SPIN = ['✻', '✳', '✶', '✢'];
 let frameNo = 0;
 
 // ---------------- text helpers ----------------
-const ESC_RE = /^\x1b\[[0-9;]*m/;
-const strip = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+const ESC_RE = /^\x1b(?:\[[0-9;]*m|\]8;;[^\x1b]*\x1b\\)/; // SGR colours and OSC 8 hyperlinks
+const strip = (s) => s.replace(/\x1b(?:\[[0-9;]*m|\]8;;[^\x1b]*\x1b\\)/g, '');
 const vlen = (s) => [...strip(s)].length;
 const clean = (s) => redact(String(s ?? '')).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\t/g, '  ').replace(/\r/g, '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '');
 const firstLine = (s) => clean(s).split('\n').find((l) => l.trim())?.trim() || '';
@@ -524,10 +524,30 @@ function humanize(s) {
     default: return String(s.name).replace(/^mcp__/, '').replace(/__/g, ' · ');
   }
 }
+// Files open in the person's editor: SWITCHYARD_EDITOR (default VS Code's `code`).
+const EDITOR = process.env.SWITCHYARD_EDITOR || 'code';
+const editorUrl = (abs, line) => ({ code: 'vscode', cursor: 'cursor', windsurf: 'windsurf' })[EDITOR] ? `${({ code: 'vscode', cursor: 'cursor', windsurf: 'windsurf' })[EDITOR]}://file${abs}${line ? ':' + line : ''}` : `file://${abs}`;
+// In a terminal, a file name is an OSC 8 hyperlink: Cmd+click (or Ctrl+click) opens it, and text selection still works.
+const link = (text, abs) => (SERVE || ONCE || !abs || !path.isAbsolute(abs)) ? text : `\x1b]8;;${editorUrl(abs)}\x1b\\${text}\x1b]8;;\x1b\\`;
+// The file a click landed on: the path-like token under column x of a drawn line, matched against the files the
+// selected session or agent touched, else resolved against its worktree.
+function fileAt(lineText, x, n = selNode()) {
+  if (!lineText) return null;
+  let tok = null;
+  for (const m of lineText.matchAll(/[\w.~@+\-\/]+(?::\d+)?/g)) if (x >= m.index && x < m.index + m[0].length) { tok = m[0]; break; }
+  if (!tok || !/[\/.]/.test(tok)) return null;
+  const [, name, ln] = tok.match(/^(.*?)(?::(\d+))?$/);
+  const known = new Set(), T = n?.T;
+  if (T) { for (const f of T.files.keys()) known.add(f); for (const st of T.steps) { const f = st.input?.file_path || st.input?.notebook_path; if (f) known.add(f); } }
+  const base = n?.wt?.path || ROOT;
+  const hit = [...known].find((f) => f === name || f.endsWith('/' + name.replace(/^\.\//, '')))
+    || [path.resolve(base, name), path.resolve(ROOT, name)].find((f) => { try { return fs.statSync(f).isFile(); } catch { return false; } });
+  return hit ? { path: hit, line: ln ? +ln : null } : null;
+}
 function argSummary(s) {
   const i = s.input || {};
   if (s.name === 'Bash') return firstLine(i.command);
-  if (i.file_path) return i.file_path.replace(ROOT + '/', '');
+  if (i.file_path) return link(i.file_path.replace(ROOT + '/', ''), i.file_path);
   if (i.pattern) return i.pattern + (i.path ? '  in ' + i.path : '');
   if (s.name === 'Agent' || s.name === 'Task') return `${i.subagent_type || ''}  ${i.description || ''}${i.isolation === 'worktree' ? '  ⎇' : ''}`;
   if (i.description) return i.description;
@@ -572,7 +592,7 @@ function summaryLines(n, w) {
   }
   if (T?.files.size) {
     const fl = [...T.files].sort((a, b) => (b[1].add + b[1].del) - (a[1].add + a[1].del));
-    section(L, w, `changed  ${D(fl.length + ' files')}`, fl.slice(0, 10).map(([f, e]) => `${f.replace((n.wt?.path || ROOT) + '/', '')} ${G('+' + e.add)} ${R('-' + e.del)}`).concat(fl.length > 10 ? [D(`… +${fl.length - 10} more (3 diff)`)] : []));
+    section(L, w, `changed  ${D(fl.length + ' files')}`, fl.slice(0, 10).map(([f, e]) => `${link(f.replace((n.wt?.path || ROOT) + '/', ''), f)} ${G('+' + e.add)} ${R('-' + e.del)}`).concat(fl.length > 10 ? [D(`… +${fl.length - 10} more (3 diff)`)] : []));
   }
   if (T?.tests) section(L, w, 'checks', [`${T.tests.fail ? R('✗') : G('✓')} ${T.tests.cmd || 'tests'}: ${G(T.tests.pass + ' passed')}${T.tests.fail ? ', ' + R(T.tests.fail + ' failed') : ''}`]);
   if (n.children.length) {
@@ -641,13 +661,13 @@ function diffLines(n, w) {
   }
   const stat = git(['diff', '--stat', isMain ? 'HEAD' : `${base}...HEAD`], wt.path, 4000);
   const unc = git(['status', '--short'], wt.path);
-  if (stat) L.push('', O(isMain ? 'uncommitted changes' : `changed vs ${base}`), ...stat.split('\n').map((l) => l.replace(/(\++)/, G('$1')).replace(/(-+)$/, R('$1'))));
+  if (stat) L.push('', O(isMain ? 'uncommitted changes' : `changed vs ${base}`), ...stat.split('\n').map((l) => l.replace(/^(\s*)(\S+)(\s+\|)/, (_, a, f, b) => a + link(f, path.join(wt.path, f)) + b).replace(/(\++)/, G('$1')).replace(/(-+)$/, R('$1'))));
   if (!isMain && unc) L.push('', Y('uncommitted'), ...unc.split('\n').map((l) => Y(l)));
   const patch = git(['diff', isMain ? 'HEAD' : `${base}...HEAD`], wt.path, 4000) + (isMain ? '' : '\n' + git(['diff', 'HEAD'], wt.path, 4000));
   if (patch.trim()) {
     L.push('');
     for (const l of clean(patch).split('\n').slice(0, 3000)) {
-      if (l.startsWith('diff --git')) L.push('', O(bold(l.replace(/^diff --git a\/(\S+).*/, '$1'))));
+      if (l.startsWith('diff --git')) { const f = l.replace(/^diff --git a\/(\S+).*/, '$1'); L.push('', O(bold(link(f, path.join(wt.path, f))))); }
       else if (/^(index |--- |\+\+\+ )/.test(l)) continue;
       else if (l.startsWith('@@')) L.push(P(l));
       else if (l.startsWith('+')) L.push(G(l));
@@ -837,7 +857,7 @@ function sendChat(target, text) {
   } catch (e) { return R('could not send: ' + e.message); }
 }
 // A long or multi-line paste shows as one chip; the whole text is still sent.
-const shownInput = (t) => { const nl = t.split('\n').length; return nl > 1 || t.length > 200 ? D(`[pasted ${nl} lines · ${t.length} chars] `) + t.split('\n').at(-1).slice(-60) : t; };
+const shownInput = (t) => { const nl = t.split('\n').length; return t.length > 200 ? D(`[pasted ${nl} lines · ${t.length} chars] `) + t.split('\n').at(-1).slice(-60) : t.split('\n').join(D(' ↵ ')); };
 function frame(W, H) {
   const lines = [];
   const main = nodes.find((n) => n.kind === 'session');
@@ -917,7 +937,7 @@ function frame(W, H) {
   if (bar) {
     while (right.length < 1 + ch) right.push('');
     const label = `message ${bar.agentId ? 'agent "' + bar.title.slice(0, 40) + '"' : 'the main chat'}`;
-    const hint = SERVE && bar.sessionId === OWN_SESSION ? ' · click or press i, then type in the prompt' : ' · click or press i';
+    const hint = ' · click or press i, then type below';
     right.push(O('╭' + '─'.repeat(Math.max(0, cw - 2)) + '╮'), O('│ ') + fit(O(bold('› ')) + Wh(label) + D(hint), Math.max(0, cw - 4)) + O(' │'), O('╰' + '─'.repeat(Math.max(0, cw - 2)) + '╯'));
     ui.chatRow = 1 + ch;
   } else ui.chatRow = -1;
@@ -969,7 +989,9 @@ function toRuns(lines) {
 }
 function draw() {
   if (SERVE) {
-    const f = toRuns(frame(serveSize.W, serveSize.H).map((l) => fit(l, serveSize.W)));
+    const drawn = frame(serveSize.W, serveSize.H).map((l) => fit(l, serveSize.W));
+    ui.lastText = drawn.map(strip);
+    const f = toRuns(drawn);
     let msg = JSON.stringify({ t: 'frame', ...f, sel: chatTarget() });
     if (msg.length > 90000) msg = JSON.stringify({ t: 'frame', styles: [[null, false, false, false]], lines: f.lines.map((r) => [[r.map((x) => x[0]).join(''), 0]]) }); // the pane's 100k limit
     if (msg !== prevFrame[0]) { prevFrame = [msg]; process.stdout.write(msg + '\n'); }
@@ -1043,7 +1065,7 @@ function chatAction() {
   const target = chatTarget();
   if (!target) { ui.msg = Y('select a session or agent to message'); return; }
   ui.view = 'trace';
-  if (SERVE && target.sessionId === OWN_SESSION) { process.stdout.write(JSON.stringify({ t: 'compose', target }) + '\n'); ui.msg = O('type your message in the prompt below'); return; }
+  if (SERVE && target.sessionId === OWN_SESSION) { process.stdout.write(JSON.stringify({ t: 'compose', target }) + '\n'); ui.msg = O('type your message below, Enter sends'); return; }
   ui.input = { kind: 'chat', text: '', target };
 }
 // A click at cell (x, y) of the last frame: a tree row opens that session's or agent's chat (trace);
@@ -1079,7 +1101,7 @@ function hoverAt(x, y) {
   }
 }
 const IS_MAIN = isMainThread && (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-export { clickAt, hoverAt, chatTarget, sendChat, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
+export { fileAt, link, editorUrl, clickAt, hoverAt, chatTarget, sendChat, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
     buildTree();
@@ -1111,6 +1133,12 @@ if (IS_MAIN) {
         if (Array.isArray(m.click)) { ui.hover = null; clickAt(m.click[0] | 0, m.click[1] | 0); draw(); }
         if (Array.isArray(m.hover)) { hoverAt(m.hover[0] | 0, m.hover[1] | 0); draw(); }
         if (m.leave) { ui.hover = null; draw(); }
+        if (Array.isArray(m.open)) { // double-click or modifier-click in the pane: open the file under the pointer
+          const hit = fileAt(ui.lastText?.[m.open[1] | 0], m.open[0] | 0);
+          if (hit) { process.stdout.write(JSON.stringify({ t: 'open', ...hit, editor: EDITOR }) + '\n'); ui.msg = O('opening ') + path.basename(hit.path); }
+          else ui.msg = D('no file there');
+          draw();
+        }
         if (typeof m.key === 'string') {
           const k = m.ctrl && m.key.length === 1 ? String.fromCharCode(m.key.toLowerCase().charCodeAt(0) - 96) : m.shift && m.key === 'tab' ? '\x1b[Z' : KEYS[m.key] ?? m.key;
           onKey(k);
@@ -1153,6 +1181,12 @@ if (IS_MAIN) {
     }
     if (ui.input) {
       const inp = ui.input;
+      if (inp.kind === 'chat') { // the same editing keys as Claude Code's prompt
+        if (key === '\x1b\r' || key === '\x1b[13;2u' || key === '\x1b[27;2;13~' || key === '\n') { inp.text += '\n'; return draw(); } // Shift/Alt+Enter: new line
+        if (key === '\r' && inp.text.endsWith('\\')) { inp.text = inp.text.slice(0, -1) + '\n'; return draw(); } // \ then Enter: new line
+        if (key === '\x17' || key === '\x1b\x7f' || key === '\x08') { inp.text = inp.text.replace(/\S+\s*$|\s+$/, ''); return draw(); } // delete a word
+        if (key === '\x15') { inp.text = inp.text.replace(/[^\n]*$/, ''); return draw(); } // clear the line (Cmd+Backspace in most Mac terminals)
+      }
       if (key === '\r' && inp.kind === 'chat') {
         ui.input = null;
         if (SERVE) { process.stdout.write(JSON.stringify({ t: 'send', target: inp.target, text: inp.text }) + '\n'); ui.msg = D('sending…'); } // the pane delivers it

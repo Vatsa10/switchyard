@@ -29,6 +29,8 @@ const broken = atom({ plugin: 'switchyard', key: 'broken' } as const, false)
 const TUI = 'switchyard-tui'
 const tuiFrame = atom({ plugin: 'switchyard', key: 'tui' } as const, null)
 const tuiOpen = atom({ plugin: 'switchyard', key: 'tuiOpen' } as const, false)
+const tuiSel = atom({ plugin: 'switchyard', key: 'tuiSel' } as const, null)
+const chatNonce = atom({ plugin: 'switchyard', key: 'chatNonce' } as const, 0)
 
 type Eng = EngineInterface
 type Options = { openOnStart?: boolean; liveFile?: boolean; watchOnStart?: boolean; hideStatusLine?: boolean }
@@ -44,6 +46,7 @@ const S = {
   watchOnStart: false,
   hideStatusLine: true,
   sessionId: '',
+  tuiFull: false,
   cacheDir: '',
   tui: null as Awaited<ReturnType<Eng['process']['open']>>['token'] | null,
 }
@@ -177,6 +180,10 @@ async function pumpTui($: Eng, token: NonNullable<typeof S.tui>) {
       buf += piece.text
       const parts = buf.split('\n')
       buf = parts.pop() ?? ''
+      for (const l of parts.filter(x => x.startsWith('{"t":"open"'))) {
+        const m = JSON.parse(l) as { path: string; line: number | null; editor: string }
+        void openInEditor($, m.path, m.line, m.editor).catch(err => $.ui.log(`switchyard open: ${String(err)}`, { to: 'debug' }))
+      }
       for (const l of parts.filter(x => x.startsWith('{"t":"compose"'))) {
         const m = JSON.parse(l) as { target: SwitchyardChatTarget }
         void compose($, m.target).catch(err => $.ui.log(`switchyard compose: ${String(err)}`, { to: 'debug' }))
@@ -187,8 +194,9 @@ async function pumpTui($: Eng, token: NonNullable<typeof S.tui>) {
       }
       const last = parts.reverse().find(l => l.startsWith('{"t":"frame"'))
       if (last) {
-        const m = JSON.parse(last) as { styles: unknown; lines: unknown }
+        const m = JSON.parse(last) as { styles: unknown; lines: unknown; sel?: SwitchyardChatTarget }
         await update($, tuiFrame, () => ({ styles: m.styles, lines: m.lines }) as SwitchyardTuiFrame)
+        if (JSON.stringify(m.sel ?? null) !== JSON.stringify(await read($, tuiSel))) await update($, tuiSel, () => m.sel ?? null)
       }
     }
   } finally {
@@ -203,6 +211,7 @@ async function pumpTui($: Eng, token: NonNullable<typeof S.tui>) {
 async function openTui($: Eng, isFull: boolean) {
   await startTui($)
   const r = await $.ui.open({ id: TUI, title: 'switchyard', backgroundColor: BG, ...(isFull && { placement: 'full' as const }) })
+  S.tuiFull = r.isPlaced && isFull
   if (r.isPlaced) await update($, tuiOpen, () => true)
   return r.isPlaced
 }
@@ -277,8 +286,30 @@ async function deliverChat($: Eng, target: SwitchyardChatTarget, raw: string, is
   await $.prompt.submit(isPerson ? { text, asUser: true } : { text: `Message from the switchyard TUI: ${text}` })
 }
 
+// A file clicked in the TUI opens in the person's editor: VS Code-style editors jump to the line, anything
+// else gets the path, and the system opener is the last resort.
+async function openInEditor($: Eng, file: string, line: number | null, editor: string) {
+  const jumps = ['code', 'cursor', 'windsurf', 'code-insiders'].includes(editor)
+  const tries: string[][] = [jumps ? [editor, '-g', line ? `${file}:${line}` : file] : [editor, file], ['open', file], ['xdg-open', file]]
+  for (const argv of tries) {
+    try {
+      if ((await $.process.run(argv, { timeoutMs: 8000 })).exitCode === 0) {
+        $.ui.toast(`Opened ${file.split('/').pop()} in ${argv[0] === 'open' || argv[0] === 'xdg-open' ? 'its default app' : argv[0]}.`)
+        return
+      }
+    } catch {
+      // not installed: try the next one
+    }
+  }
+  $.ui.toast(`Could not open ${file}: set SWITCHYARD_EDITOR to your editor's command.`)
+}
+
 // The pane's message bar: Claude Code's own prompt is the box (paste, images, undo, copy all native).
 async function compose($: Eng, target: SwitchyardChatTarget) {
+  if (S.tuiFull) {
+    await $.ui.focus({ requestId: TUI, key: `chat-${await read($, chatNonce)}` })
+    return
+  }
   if (!target?.agentId) {
     $.ui.toast('Type in the prompt below: it goes to the main chat.')
     return
@@ -466,8 +497,8 @@ export const register: Register = (on, options) => {
       await stopTui($)
       return { text: 'switchyard TUI closed.' }
     }
-    const isPlaced = await openTui($, e.args.trim() === 'full')
-    return { text: isPlaced ? 'switchyard TUI open beside the chat. Click it for its keys (Esc gives them back to the prompt); /switchyard:watch full for the whole window.' : 'This surface cannot show the full TUI here; run node scripts/switchyard.mjs in a terminal.' }
+    const isPlaced = await openTui($, e.args.trim() !== 'dock')
+    return { text: isPlaced ? 'switchyard TUI open. Type in its chat box and press Enter to send to the selected chat; click the TUI for its keys, Tab to come back. /switchyard:watch dock puts it beside the chat.' : 'This surface cannot show the full TUI here; run node scripts/switchyard.mjs in a terminal.' }
   }).catch(($, e, next) => next(e)) // our fault: the command file prints how to run the TUI in a terminal
 
   on('ui.close', async ($, e, next) => {
@@ -521,9 +552,36 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: TUI }, async ($, e, next) => {
     if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
-    const { Client } = $.ui.resolve(e)
+    const { Box, Client, Input } = $.ui.resolve(e)
     const frame = await read($, tuiFrame)
-    return <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 30)} autoFocus />
+    const rows = e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 30
+    if (e.props.placement !== 'full') {
+      // docked beside the chat: Claude Code's own prompt is the chat box
+      return <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, rows)} autoFocus />
+    }
+    // the whole window: the TUI over Claude Code's own text field (Enter sends, new lines, paste and the
+    // platform's editing keys as in the prompt), which has the keys first
+    const sel = await read($, tuiSel)
+    const nonce = await read($, chatNonce)
+    const who = sel?.agentId ? `agent "${sel.title.slice(0, 40)}"` : 'the main chat'
+    return (
+      <Box flexDirection="column" flexGrow={1}>
+        <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, rows - 5)} />
+        <Box borderStyle="round" borderColor="claude" flexDirection="column">
+          <Input
+            key={`chat-${nonce}`}
+            placeholder={`Message ${who}  ·  @agent sends to that agent`}
+            rows={2}
+            submitLabel="send"
+            autoFocus
+            onSubmit={text => {
+              void deliverChat($, sel, text, true).catch(err => $.ui.log(`switchyard send: ${String(err)}`, { to: 'debug' }))
+              void update($, chatNonce, n => n + 1).catch(() => {})
+            }}
+          />
+        </Box>
+      </Box>
+    )
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
