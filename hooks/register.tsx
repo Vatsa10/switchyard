@@ -31,6 +31,8 @@ const tuiFrame = atom({ plugin: 'switchyard', key: 'tui' } as const, null)
 const tuiOpen = atom({ plugin: 'switchyard', key: 'tuiOpen' } as const, false)
 const tuiSel = atom({ plugin: 'switchyard', key: 'tuiSel' } as const, null)
 const chatNonce = atom({ plugin: 'switchyard', key: 'chatNonce' } as const, 0)
+const chatRows = atom({ plugin: 'switchyard', key: 'chatRows' } as const, 1)
+const attachments = atom({ plugin: 'switchyard', key: 'attachments' } as const, [])
 
 type Eng = EngineInterface
 type Options = { openOnStart?: boolean; liveFile?: boolean; watchOnStart?: boolean; hideStatusLine?: boolean }
@@ -158,7 +160,7 @@ async function startSession($: Eng, cwd: string, isInteractive: boolean) {
   quiet(() => refreshMerges($))
   quiet(() => refreshUsage($))
   if (S.watchOnStart && isInteractive) await openTui($, false)
-  else if (S.openOnStart && isInteractive) await $.ui.open({ id: PANE, title: 'switchyard', backgroundColor: BG })
+  else if (S.openOnStart && isInteractive) await $.ui.open({ id: PANE, title: 'switchyard pane', backgroundColor: BG })
 }
 
 // The full TUI: scripts/switchyard.mjs --serve runs as a child for the session's life; its frames
@@ -213,6 +215,7 @@ async function openTui($: Eng, isFull: boolean) {
   // docked, it asks for the widest dock Claude Code allows (45% of the terminal)
   const r = await $.ui.open({ id: TUI, title: 'switchyard', backgroundColor: BG, ...(isFull ? { placement: 'full' as const } : { columns: 400 }) })
   S.tuiFull = r.isPlaced && isFull
+  if (S.tui) void $.process.send({ token: S.tui, text: JSON.stringify({ chatbox: S.tuiFull }) + '\n' }).catch(() => {})
   if (r.isPlaced) await update($, tuiOpen, () => true)
   return r.isPlaced
 }
@@ -266,6 +269,16 @@ async function findMention($: Eng, text: string) {
 async function deliverChat($: Eng, target: SwitchyardChatTarget, raw: string, isPerson: boolean) {
   const text = raw.trim()
   if (!text) return
+  // a slash command or skill runs as one, as if typed at the prompt
+  const cmd = /^\/([\w:.-]+)(?:\s+([\s\S]*))?$/.exec(text)
+  if (cmd && (!target || target.sessionId === S.sessionId)) {
+    const [name = '', args = ''] = [cmd[1], cmd[2]?.trim()]
+    // Claude Code never hands a plugin's own $.command.run back to that plugin's hooks, so its own commands run here
+    if (name === 'switchyard:watch') return void (args === 'close' ? await stopTui($) : await openTui($, args !== 'dock'))
+    if (name === 'switchyard:pane') return void (args === 'close' ? await $.ui.close({ id: PANE }) : await $.ui.open({ id: PANE, title: 'switchyard pane', backgroundColor: BG }))
+    await $.command.run({ command: name, args })
+    return
+  }
   const mention = await findMention($, text)
   if (mention) {
     await $.session.send({ to: { agentId: mention.agent.id }, text: mention.text })
@@ -284,7 +297,8 @@ async function deliverChat($: Eng, target: SwitchyardChatTarget, raw: string, is
     dispatch($, { t: 'note', text: `sent to agent: ${target.title}` })
     return
   }
-  await $.prompt.submit(isPerson ? { text, asUser: true } : { text: `Message from the switchyard TUI: ${text}` })
+  // wait: false joins a running turn, as a prompt typed mid-turn does, instead of waiting for idle and being lost
+  await $.prompt.submit(isPerson ? { text, asUser: true, wait: false } : { text: `Message from the switchyard TUI: ${text}`, wait: false })
 }
 
 // A file clicked in the TUI opens in the person's editor: VS Code-style editors jump to the line, anything
@@ -303,6 +317,33 @@ async function openInEditor($: Eng, file: string, line: number | null, editor: s
     }
   }
   $.ui.toast(`Could not open ${file}: set SWITCHYARD_EDITOR to your editor's command.`)
+}
+
+// The chat box takes text only, and a plugin's prompt carries no pictures: a pasted image is saved to a file
+// and its path goes with the message, which Claude opens with its Read tool.
+async function pasteImage($: Eng) {
+  // the session's scratchpad is readable without a permission prompt; the cache is the fallback
+  const scratch = (await $.session.info().catch(() => null))?.scratchpadDir
+  const dir = scratch ? `${scratch}/switchyard-images` : `${S.cacheDir}/switchyard/attachments`
+  const file = `${dir}/image-${Date.now()}.png`
+  await $.process.run(['mkdir', '-p', dir]).catch(() => null)
+  const tries: string[][] = [
+    ['osascript', '-e', `set f to open for access POSIX file "${file}" with write permission`, '-e', 'write (the clipboard as «class PNGf») to f', '-e', 'close access f'],
+    ['powershell', '-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms; $i=[Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save('${file}') } else { exit 1 }`],
+    ['sh', '-c', `(wl-paste -t image/png || xclip -selection clipboard -t image/png -o) > '${file}' 2>/dev/null && [ -s '${file}' ]`],
+  ]
+  for (const argv of tries) {
+    try {
+      if ((await $.process.run(argv, { timeoutMs: 8000 })).exitCode === 0 && (await $.fs.exists(file))) {
+        await update($, attachments, list => [...list, file])
+        await $.ui.focus({ requestId: TUI, key: `chat-${await read($, chatNonce)}` }).catch(() => null) // back to typing
+        return
+      }
+    } catch {
+      // that platform's tool is not here: try the next
+    }
+  }
+  $.ui.toast('No image on the clipboard. Copy an image first, or drag an image file into the box to paste its path.')
 }
 
 // The pane's message bar: Claude Code's own prompt is the box (paste, images, undo, copy all native).
@@ -416,7 +457,7 @@ export const register: Register = (on, options) => {
       await $.ui.close({ id: PANE })
       return { text: 'switchyard pane closed.' }
     }
-    const r = await $.ui.open({ id: PANE, title: 'switchyard', backgroundColor: BG })
+    const r = await $.ui.open({ id: PANE, title: 'switchyard pane', backgroundColor: BG })
     return { text: r.isPlaced ? 'switchyard pane opened.' : 'This surface has no room for a pane; the band above the prompt shows the same.' }
   }).catch(($, e, next) => next(e)) // our fault: the command file tells the model the pane is not loaded
 
@@ -553,10 +594,16 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: TUI }, async ($, e, next) => {
     if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
-    const { Box, Client, Input } = $.ui.resolve(e)
+    const { Box, Button, Client, Input } = $.ui.resolve(e)
     const frame = await read($, tuiFrame)
     const rows = e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 30
-    if (e.props.placement !== 'full') {
+    const isFull = e.props.placement === 'full'
+    if (isFull !== S.tuiFull && S.tui) {
+      // Esc or a re-open moved the seat: tell the TUI which keys hint is true now
+      S.tuiFull = isFull
+      void $.process.send({ token: S.tui, text: JSON.stringify({ chatbox: isFull }) + '\n' }).catch(() => {})
+    }
+    if (!isFull) {
       // docked beside the chat: Claude Code's own prompt is the chat box
       return <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, rows)} autoFocus />
     }
@@ -564,22 +611,39 @@ export const register: Register = (on, options) => {
     // platform's editing keys as in the prompt), which has the keys first
     const sel = await read($, tuiSel)
     const nonce = await read($, chatNonce)
+    const boxRows = await read($, chatRows)
+    const files = await read($, attachments)
     const who = sel?.agentId ? `agent "${sel.title.slice(0, 40)}"` : 'the main chat'
     return (
       <Box flexDirection="column" flexGrow={1}>
-        <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, rows - 5)} />
+        <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, rows - boxRows - 3 - (files.length ? 1 : 0))} />
         <Box borderStyle="round" borderColor="claude" flexDirection="column">
           <Input
             key={`chat-${nonce}`}
-            placeholder={`Message ${who}  ·  @agent sends to that agent  ·  Esc for Claude Code's prompt (images)`}
-            rows={2}
+            placeholder={`Message ${who}  ·  @agent sends to that agent  ·  /commands run`}
+            rows={boxRows}
             submitLabel="send"
             autoFocus
+            onInput={text => {
+              // the box grows a row per line, as Claude Code's prompt does
+              const width = Math.max(20, e.props.bodyColumns - 6)
+              const need = Math.min(10, text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / width)), 0))
+              if (need !== boxRows) void update($, chatRows, () => need).catch(() => {})
+            }}
             onSubmit={text => {
-              void deliverChat($, sel, text, true).catch(err => $.ui.log(`switchyard send: ${String(err)}`, { to: 'debug' }))
+              const sent = files.length ? `${text}\n\n${files.map(f => `[Attached image: ${f}]`).join('\n')}` : text
+              void deliverChat($, sel, sent, true).catch(err => $.ui.log(`switchyard send: ${String(err)}`, { to: 'debug' }))
               void update($, chatNonce, n => n + 1).catch(() => {})
+              void update($, chatRows, () => 1).catch(() => {})
+              void update($, attachments, () => []).catch(() => {})
             }}
           />
+        </Box>
+        <Box flexDirection="row" gap={2}>
+          <Button key="paste-image" label="Paste image" onPress={() => void pasteImage($).catch(() => {})} />
+          {files.map(f => (
+            <Button key={`drop-${f}`} plain label={`▪ ${f.split('/').pop()} ✕`} onPress={() => void update($, attachments, list => list.filter(x => x !== f)).catch(() => {})} />
+          ))}
         </Box>
       </Box>
     )

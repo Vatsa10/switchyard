@@ -3,6 +3,8 @@
 ## 0.6.0 (2026-12-09)
 
 ### Added
+- Chat box: grows a row per line like Claude Code's prompt; Enter sends into a running turn instead of waiting (no lost messages); `/commands` and skills run from it; **Paste image** saves the clipboard image (macOS, Windows, Linux) to the session's scratchpad and sends its path, which Claude reads. Full screen shows a keys hint that matches what works there.
+- The trace is drawn like Claude Code's transcript: `❯` your messages, `⏺` Claude and tool calls, `⎿` results.
 - An agent's chat shows the messages sent to it (SendMessage, `@agent`, the chat box) and its later replies; an agent woken by a message shows as running, and its new report replaces the old one.
 - Docked, the TUI opens at the widest Claude Code allows (45%). In full screen, Esc docks it so Claude Code's prompt (with image attach) is in reach.
 - `/switchyard:watch` opens full screen by default, with Claude Code's own text field under the TUI as the chat box: Enter sends to the selected chat, new lines, paste and platform editing keys work as in the prompt; replies show in the TUI's trace. `dock` puts it beside the chat.

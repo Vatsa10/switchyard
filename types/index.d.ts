@@ -33,6 +33,6 @@ export type SwitchyardTuiFrame = { styles: [string | null, boolean, boolean, boo
 
 declare module 'claude-code' {
   interface PluginState {
-    switchyard: { live: Shaped<SwitchyardLive | null>; merges: SwitchyardMerge[]; tick: number; broken: boolean; tui: SwitchyardTuiFrame; tuiOpen: boolean; tuiSel: SwitchyardChatTarget; chatNonce: number };
+    switchyard: { live: Shaped<SwitchyardLive | null>; merges: SwitchyardMerge[]; tick: number; broken: boolean; tui: SwitchyardTuiFrame; tuiOpen: boolean; tuiSel: SwitchyardChatTarget; chatNonce: number; chatRows: number; attachments: string[] };
   }
 }

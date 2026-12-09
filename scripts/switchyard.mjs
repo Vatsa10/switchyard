@@ -631,17 +631,22 @@ function traceLines(n, w) {
     const mark = cur ? O('▌') : ' ';
     const push = (l) => { L.push(mark + l); idx.push(i); };
     L.push(''); idx.push(i);
-    const t = D(clock(s.ts));
-    if (s.role === 'user') { push(`${G(bold('YOU   '))} ${t}`); wrap(s.text, w - 4).forEach((l) => push('  ' + hl(l))); }
-    else if (s.role === 'assistant') { push(`${O(bold('CLAUDE'))} ${t}`); wrap(s.text, w - 4).forEach((l) => push('  ' + hl(l))); }
-    else if (s.role === 'note') { push(`${Y(bold('NOTE  '))} ${t}  ${hl(firstLine(s.text)).slice(0, w)}`); }
+    // drawn the way Claude Code draws its transcript: ❯ for you, ⏺ for Claude and its tools, ⎿ for results
+    const block = (first, text, col = (x) => x) => wrap(text, w - 4).forEach((l, k) => push((k ? '  ' : first) + col(hl(l))));
+    if (s.role === 'user') block(D('❯ '), s.text, Wh);
+    else if (s.role === 'assistant') block(Wh('⏺ '), s.text);
+    else if (s.role === 'note') push(D('⏺ ') + D(hl(firstLine(s.text)).slice(0, w - 4)));
     else {
       const dur = s.endTs && s.ts ? D(' ' + fmtDur(s.endTs - s.ts)) : s.result == null ? O(' ' + SPIN[frameNo % 4]) : '';
-      push(`${P(bold('TOOL  '))} ${t}  ${P(s.name)}  ${hl(argSummary(s))}${dur}`);
+      const dot = s.isError ? R('⏺ ') : s.result == null ? O('⏺ ') : G('⏺ ');
+      push(`${dot}${bold(s.name)}${D('(')}${hl(argSummary(s))}${D(')')}${dur}`);
       const exp = ui.expanded.has(T.file + ':' + i);
       if (s.result != null) {
         const rl = s.result.split('\n').filter((x) => x.trim());
-        if (!exp) push('  ' + (s.isError ? R('→ ' + firstLine(s.result)) : D('→ ' + (rl[0] || '(no output)').trim())) + (rl.length > 1 ? D(`  (+${rl.length - 1} lines, enter)`) : ''));
+        if (!exp) {
+          push(D('  ⎿  ') + (s.isError ? R(firstLine(s.result)) : D((rl[0] || '(no output)').trim())));
+          if (rl.length > 1) push(D(`     … +${rl.length - 1} lines (enter to expand)`));
+        }
       }
       if (exp) {
         push(D('  input'));
@@ -962,6 +967,8 @@ function frame(W, H) {
   else if (ui.msg) lines.push(ui.msg);
   else {
     const k = (a, b) => O(a) + ' ' + D(b);
+    // full screen in Claude Code: the chat box below has the keys until the TUI is clicked
+    if (ui.chatbox) { lines.push([k('click', 'a session or agent to open its chat'), k('double-click', 'a file to open it'), k('Tab', 'TUI keys ⇄ chat box'), k('Esc', 'dock beside the chat')].join('  ')); return lines.slice(0, H); }
     lines.push([k('i', 'message'), k('↑↓', 'select'), k('1-6/tab', 'view'), k('[ ]', 'step'), k('enter', 'expand'), k('t', ui.tools ? 'hide tools' : 'show tools'), k('f', ui.follow ? 'follow on' : 'follow off'), k('s', 'summarize'), k('a', ui.attention ? 'all' : 'attention'), k('/', 'filter'), k('?', 'search'), k('w', 'group'), k('S', 'scope'), k('z', 'zoom'), k('esc', 'main'), k('q', 'quit')].join('  '));
   }
   return lines.slice(0, H);
@@ -1138,6 +1145,7 @@ if (IS_MAIN) {
       for (const line of parts) {
         let m; try { m = JSON.parse(line); } catch { continue; }
         if (m.size) { serveSize.W = Math.max(40, m.size[0] | 0); serveSize.H = Math.max(10, m.size[1] | 0); prevFrame = []; draw(); }
+        if ('chatbox' in m) { ui.chatbox = !!m.chatbox; draw(); }
         if (Array.isArray(m.click)) { ui.hover = null; clickAt(m.click[0] | 0, m.click[1] | 0); draw(); }
         if (Array.isArray(m.hover)) { hoverAt(m.hover[0] | 0, m.hover[1] | 0); draw(); }
         if (m.leave) { ui.hover = null; draw(); }

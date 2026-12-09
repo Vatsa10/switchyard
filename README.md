@@ -32,7 +32,7 @@ Requires Node 18+ and git. No npm dependencies.
 - **Needs-you bar**: permission checks waiting on you (with how long), failed agents, worktrees ready to merge.
 - **One tree** of every session and the agents it launched, nested, across all worktrees.
 - **Six tabs per agent**: summary, trace (its chat), diff, merge, graph, timeline.
-- **Talk to any agent**: type in the chat box under the TUI to message the selected chat, or `@agent-name` in the prompt. Enter sends; new lines, paste and your platform's editing keys work as in Claude Code's prompt. A message to an agent is also added to the main chat's tasks.
+- **Talk to any agent**: type in the chat box under the TUI to message the selected chat, or `@agent-name` in the prompt. Enter sends (even while Claude is working); the box grows with each line; `/commands` and skills run; **Paste image** attaches the clipboard image. Replies show in the trace, drawn like Claude Code's transcript. A message to an agent is also added to the main chat's tasks.
 - **Open files**: double-click a file name (or Ctrl/Alt+click) inside Claude Code, Cmd+click it in a terminal, and it opens in your editor (`SWITCHYARD_EDITOR`, default `code`).
 - **Live numbers**: real cost, context and rate limits from the session, credentials masked everywhere.
 - **Loop mode**: `/switchyard:loop <task>` runs a task as a measured, gated graph of subagents.

@@ -151,7 +151,7 @@ test('end to end: every view renders from a fixture repo', () => {
   assert.match(summary, /ship the parser/);
   assert.match(summary, /node:parse Parse logs/);
   const trace = render(fx, 'trace');
-  assert.match(trace, /YOU/);
+  assert.match(trace, /❯ ship the parser/);
   assert.match(trace, /Bearer ••••/);
   assert.ok(!trace.includes('supersecretvalue123'), 'secret leaked into trace');
   assert.match(render(fx, 'merge'), /ready\s+⎇ agent\/x/);
@@ -411,7 +411,7 @@ test('file names: hyperlinks keep widths right, and a click resolves the file it
   const T = sy.newT('/t.jsonl', 'agent');
   T.files.set('/repo/src/limiter.js', { add: 1, del: 0 });
   const n = { T, wt: { path: '/repo' } };
-  const line = '  TOOL   20:20  Edit  src/limiter.js 2s';
+  const line = ' ⏺ Edit(src/limiter.js) 2s';
   assert.deepEqual(sy.fileAt(line, line.indexOf('limiter') , n), { path: '/repo/src/limiter.js', line: null });
   assert.deepEqual(sy.fileAt('see src/limiter.js:42', 10, n), { path: '/repo/src/limiter.js', line: 42 });
   assert.equal(sy.fileAt(line, 3, n), null, 'not on a file name');
