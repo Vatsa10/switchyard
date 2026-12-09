@@ -7,6 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
 import { redact, MASK } from './redact.mjs';
 
 // ---------------- config ----------------
@@ -148,7 +149,24 @@ function newT(file, kind) {
     errors: [], ctx: 0, out: 0, first: null, last: null, cwd: null, prompt: null, title: null, model: null, lastStop: null, side: new Map(), rev: 0, notes: new Set(), orphanNotes: new Map(), customTitle: null };
 }
 function getT(file, kind) { let T = tmap.get(file); if (!T) { T = newT(file, kind); tmap.set(file, T); } return T; }
+// File change tracking (parser worker only): with a working recursive fs.watch a transcript is re-read only
+// after an event for it, plus a full sweep every 30s; without one, every file is checked each build.
+const WATCH = { ok: false, sweep: false, dirty: new Set(), dirs: new Map() };
+const isClean = (file) => WATCH.ok && !WATCH.sweep && !WATCH.dirty.has(file);
+function watchDirs(dirs, onChange) {
+  for (const dir of dirs) {
+    if (WATCH.dirs.has(dir)) continue;
+    try {
+      const w = fs.watch(dir, { recursive: true }, (_, f) => { if (f) WATCH.dirty.add(path.join(dir, String(f))); onChange(); });
+      w.on('error', () => { WATCH.ok = false; });
+      WATCH.dirs.set(dir, w);
+      if (WATCH.dirs.size === 1) WATCH.ok = true;
+    } catch { WATCH.ok = false; return; } // e.g. recursive watch unsupported (Node 18 on Linux): poll
+  }
+}
 function readNew(T) {
+  if (T.offset && isClean(T.file)) return false;
+  WATCH.dirty.delete(T.file);
   let st; try { st = fs.statSync(T.file); } catch { return false; }
   T.mtime = st.mtimeMs;
   if (st.size < T.offset) { const k = T.kind; Object.assign(T, newT(T.file, k)); }
@@ -291,8 +309,9 @@ function discover() {
       if (!f.endsWith('.jsonl')) continue;
       const fp = path.join(dir, f);
       if (seen.has(fp)) continue; seen.add(fp);
-      let st; try { st = fs.statSync(fp); } catch { continue; }
-      if (Date.now() - st.mtimeMs > SINCE_H * 3600e3) continue;
+      const known = tmap.get(fp);
+      let mt; if (known && isClean(fp)) mt = known.mtime; else { try { mt = fs.statSync(fp).mtimeMs; } catch { continue; } }
+      if (Date.now() - mt > SINCE_H * 3600e3) continue;
       const T = getT(fp, 'session');
       const sub = path.join(dir, f.slice(0, -6), 'subagents');
       try { T.agentFiles = fs.readdirSync(sub).filter((x) => x.endsWith('.jsonl')).map((x) => path.join(sub, x)); } catch { T.agentFiles = []; }
@@ -882,15 +901,73 @@ function frame(W, H) {
 // ---------------- run loop ----------------
 let pending = false;
 function schedule() { if (ONCE || pending) return; pending = true; setImmediate(() => { pending = false; draw(); }); }
+// Redraw only the lines that changed since the last frame; clearScreen() forces a full redraw.
+let prevFrame = [];
+function clearScreen() { prevFrame = []; process.stdout.write('\x1b[2J'); }
 function draw() {
   const W = process.stdout.columns || 120, H = process.stdout.rows || 40;
-  const f = frame(W, H);
-  process.stdout.write('\x1b[H' + f.map((l) => fit(l, W) + '\x1b[0m').join('\r\n') + '\x1b[J');
+  const lines = frame(W, H).map((l) => fit(l, W) + '\x1b[0m');
+  let out = '';
+  for (let i = 0; i < lines.length; i++) if (lines[i] !== prevFrame[i]) out += `\x1b[${i + 1};1H` + lines[i];
+  if (lines.length < prevFrame.length) out += `\x1b[${lines.length + 1};1H\x1b[J`;
+  prevFrame = lines;
+  if (out) process.stdout.write(out);
   if (ui.view === 'summary') { const n = selNode(); if (n && n.T) maybeSummarize(n, false); }
 }
-function tick() { frameNo++; buildTree(); draw(); }
+// Parsing runs in a worker thread so keys never wait on it; the main thread keeps a copy of each transcript
+// state (sent again only when it changed) and rebuilds the node links from keys.
+let parser = null;
+const tcache = new Map();
+function applyTree(m) {
+  for (const [f, T] of m.ts) tcache.set(f, T);
+  const list = m.nodes.map((n) => ({ ...n, T: n.tf ? tcache.get(n.tf) || null : null }));
+  const by = new Map(list.map((n) => [n.key, n]));
+  for (const n of list) { n.parent = n.pk ? by.get(n.pk) : undefined; n.children = n.ck.map((k) => by.get(k)).filter(Boolean); }
+  nodes = list; byKey = by;
+}
+function serializeTree(sent) {
+  const ts = [];
+  for (const n of nodes) {
+    if (!n.T) continue;
+    const v = `${n.T.rev}:${n.T.mtime}:${n.T.live?.updatedAt || 0}`;
+    if (sent.get(n.T.file) !== v) { sent.set(n.T.file, v); ts.push([n.T.file, n.T]); }
+  }
+  const slim = nodes.map((n) => ({ key: n.key, kind: n.kind, call: n.call, title: n.title, depth: n.depth, wt: n.wt, status: n.status, start: n.start, end: n.end,
+    inferred: n.inferred, liveAgent: n.liveAgent, tf: n.T?.file, pk: n.parent?.key, ck: n.children.map((c) => c.key) }));
+  return { ts, nodes: slim, sig: slim.map((n) => `${n.key}:${n.status}:${n.inferred}:${n.end}`).join('|') };
+}
+function runParser() {
+  const sent = new Map();
+  let lastSig = '', builds = 0, timer = null;
+  const build = () => {
+    timer = null;
+    WATCH.sweep = ++builds % 30 === 0;
+    buildTree();
+    WATCH.sweep = false;
+    watchDirs([...new Set(nodes.filter((n) => n.kind === 'session').map((n) => path.dirname(n.T.file)))], kick);
+    const m = serializeTree(sent);
+    if (m.ts.length || m.sig !== lastSig) { lastSig = m.sig; parentPort.postMessage(m); }
+  };
+  const kick = () => { if (!timer) timer = setTimeout(build, 50); };
+  parentPort.on('message', (msg) => {
+    if (msg.scope) scope = msg.scope;
+    if (msg.refresh) { wtCache.ts = 0; WATCH.sweep = true; }
+    sent.clear(); lastSig = ''; kick();
+  });
+  build();
+  setInterval(kick, 1000); // statuses depend on time even when no file changes
+}
+function startParser() {
+  try {
+    parser = new Worker(fileURLToPath(import.meta.url), { workerData: { role: 'parser' }, argv: process.argv.slice(2) });
+    parser.on('message', (m) => { applyTree(m); if (!byKey.has(ui.sel)) ui.sel = nodes.find((n) => n.kind === 'session')?.key; schedule(); });
+    parser.on('error', () => { parser = null; }); // fall back to parsing on the main thread
+  } catch { parser = null; }
+}
+function rebuild(msg = {}) { if (parser) parser.postMessage(msg); else buildTree(); }
+function tick() { frameNo++; if (!parser) buildTree(); draw(); }
 
-const IS_MAIN = (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
+const IS_MAIN = isMainThread && (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
 export { redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
@@ -912,10 +989,10 @@ if (IS_MAIN) {
   process.on('exit', restore);
   process.on('SIGINT', () => process.exit(0));
   process.on('SIGTERM', () => process.exit(0));
-  process.stdout.write('\x1b[?1049h\x1b[?25l\x1b[2J');
+  process.stdout.write('\x1b[?1049h\x1b[?25l'); clearScreen();
   process.stdin.setRawMode(true);
   process.stdin.setEncoding('utf8');
-  process.stdout.on('resize', () => { process.stdout.write('\x1b[2J'); draw(); });
+  process.stdout.on('resize', () => { clearScreen(); draw(); });
 
   function moveSel(d) {
     const vis = visibleNodes(); if (!vis.length) return;
@@ -980,16 +1057,16 @@ if (IS_MAIN) {
       }
       case 't': ui.tools = !ui.tools; break;
       case 'f': ui.follow = !ui.follow; break;
-      case 'z': ui.zoom = !ui.zoom; process.stdout.write('\x1b[2J'); break;
+      case 'z': ui.zoom = !ui.zoom; clearScreen(); break;
       case 'w': ui.group = ui.group === 'wt' ? 'tree' : 'wt'; break;
       case 'a': ui.attention = !ui.attention; break;
-      case 'S': scope = scope === 'repo' ? 'current' : 'repo'; buildTree(); break;
+      case 'S': scope = scope === 'repo' ? 'current' : 'repo'; rebuild({ scope }); break;
       case 's': { const n = selNode(); if (!AI) ui.msg = Y('AI summaries are off (SWITCHYARD_AI=0)'); else if (aiMissing) ui.msg = R('claude CLI not found on PATH'); else if (aiBusy) ui.msg = D('a summary is already running'); else if (n?.T) { ui.view = 'summary'; maybeSummarize(n, true); } break; }
       case '/': ui.input = { kind: 'filter', text: ui.filter }; break;
       case '?': ui.input = { kind: 'search', text: ui.traceQ }; ui.view = 'trace'; break;
       case 'n': jumpSearch(1); break;
       case 'N': jumpSearch(-1); break;
-      case 'r': wtCache.ts = 0; mergeCache.ts = 0; diffCache.ts = 0; buildTree(); break;
+      case 'r': wtCache.ts = 0; mergeCache.ts = 0; diffCache.ts = 0; rebuild({ refresh: true }); break;
       case '\x1b': {
         if (ui.filter) { ui.filter = ''; break; }
         if (ui.traceQ) { ui.traceQ = ''; break; }
@@ -1010,9 +1087,11 @@ if (IS_MAIN) {
     ui.msg = Y(`no match for "${ui.traceQ}"`);
   }
 
-  buildTree();
+  if (!flag('--no-worker')) startParser();
+  if (!parser) buildTree();
   const first = nodes.find((n) => n.kind === 'session');
   if (first) ui.sel = first.key;
   draw();
   setInterval(tick, 1000);
 }
+if (!isMainThread && workerData?.role === 'parser') runParser();

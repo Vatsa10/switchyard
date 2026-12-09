@@ -315,3 +315,22 @@ test('TUI: pending checks lead the needs-you bar; header shows live cost and lim
   assert.ok(!old.includes('◆ Bash'), 'stale live file ignored');
   assert.match(old.split('\n')[0], /\$1\.23 \(transcript\)/, 'falls back to the transcript cost');
 });
+
+test('parser worker posts the tree and re-reads a transcript after it changes', async () => {
+  const { Worker } = await import('node:worker_threads');
+  const fx = realFixture();
+  const w = new Worker(SCRIPT, { workerData: { role: 'parser' }, argv: ['--cwd', fx.repo, '--no-ai'],
+    env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj, XDG_CACHE_HOME: path.join(fx.proj, '..', 'cache') } });
+  const next = () => new Promise((res, rej) => { const t = setTimeout(() => rej(new Error('no message')), 8000); w.once('message', (m) => { clearTimeout(t); res(m); }); });
+  try {
+    const first = await next();
+    const root = first.nodes.find((n) => n.kind === 'session');
+    assert.equal(root.title, 'Dummy custom title');
+    assert.deepEqual(root.ck.length, 3);
+    assert.ok(first.ts.some(([f]) => f === root.tf), 'transcript state sent with the tree');
+    const file = path.join(fx.proj, sy.slug(fx.repo), SID + '.jsonl');
+    fs.appendFileSync(file, JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), cwd: fx.repo, message: { role: 'user', content: 'Dummy follow-up' } }) + '\n');
+    let m; do { m = await next(); } while (!m.ts.some(([f, T]) => f === root.tf && T.steps.some((s) => s.text === 'Dummy follow-up')));
+    assert.ok(!m.ts.some(([f]) => f.includes('/subagents/')), 'unchanged agent transcripts are not sent again');
+  } finally { await w.terminate(); }
+});
