@@ -334,3 +334,25 @@ test('parser worker posts the tree and re-reads a transcript after it changes', 
     assert.ok(!m.ts.some(([f]) => f.includes('/subagents/')), 'unchanged agent transcripts are not sent again');
   } finally { await w.terminate(); }
 });
+
+test('--serve: size and keys in as JSON lines, styled frames out', async () => {
+  const { spawn } = await import('node:child_process');
+  const fx = realFixture();
+  const p = spawn('node', [SCRIPT, '--serve', '--no-ai', '--no-worker', '--cwd', fx.repo],
+    { env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj, XDG_CACHE_HOME: path.join(fx.proj, '..', 'cache') } });
+  const frames = []; let buf = '';
+  p.stdout.on('data', (d) => { buf += d; const parts = buf.split('\n'); buf = parts.pop(); for (const l of parts) frames.push(JSON.parse(l)); });
+  const text = (f) => f.lines.map((r) => r.map((x) => x[0]).join(''));
+  const until = async (fn) => { for (let i = 0; i < 100; i++) { const f = frames.at(-1); if (f && fn(f)) return f; await new Promise((r) => setTimeout(r, 50)); } assert.fail('no matching frame: ' + JSON.stringify(frames.at(-1) && text(frames.at(-1)).slice(0, 4))); };
+  try {
+    p.stdin.write('{"size":[100,24]}\n');
+    const first = await until((f) => f.lines.length === 24 && text(f)[0].includes('switchyard'));
+    assert.equal(text(first)[0].length, 100);
+    const orange = first.styles.findIndex((s) => s[0] === '#d77757');
+    assert.ok(orange >= 0, 'Claude orange carried as a style');
+    p.stdin.write('{"key":"2"}\n');
+    await until((f) => /\[2 trace\]/.test(text(f).join('\n')));
+    p.stdin.write('{"key":"down"}\n{"key":"1"}\n');
+    await until((f) => /Dummy sync job/.test(text(f).slice(3).join('\n')) && /\[1 summary\]/.test(text(f).join('\n')));
+  } finally { p.kill(); }
+});

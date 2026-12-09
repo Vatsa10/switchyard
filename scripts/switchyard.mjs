@@ -24,6 +24,10 @@ const MODEL = process.env.SWITCHYARD_MODEL || 'claude-haiku-5-5';
 const SINCE_H = +(opt('--since', process.env.SWITCHYARD_SINCE_HOURS || 24));
 const ROOT = path.resolve(opt('--cwd', process.cwd()));
 const ONCE = flag('--once');
+// --serve: no terminal. Reads key and size messages as JSON lines on stdin and writes frames as JSON lines on
+// stdout, for the full-window pane the plugin's mod draws inside Claude Code.
+const SERVE = flag('--serve');
+const serveSize = { W: 120, H: 40 };
 try { fs.mkdirSync(CACHE, { recursive: true }); } catch {}
 
 // ---------------- colours (Claude Code CLI palette) ----------------
@@ -904,7 +908,36 @@ function schedule() { if (ONCE || pending) return; pending = true; setImmediate(
 // Redraw only the lines that changed since the last frame; clearScreen() forces a full redraw.
 let prevFrame = [];
 function clearScreen() { prevFrame = []; process.stdout.write('\x1b[2J'); }
+// One frame line as styled runs: [[text, styleIndex], ...] against a shared style table [[fg, bold, dim, inverse]].
+function toRuns(lines) {
+  const styles = [], ids = new Map();
+  const sid = (st) => { const k = st.join('|'); if (!ids.has(k)) { ids.set(k, styles.length); styles.push(st); } return ids.get(k); };
+  const out = lines.map((l) => {
+    let fgc = null, b = false, d = false, inv = false; const runs = [];
+    for (const part of l.split(/(\x1b\[[0-9;]*m)/)) {
+      const m = part.match(/^\x1b\[([0-9;]*)m$/);
+      if (!m) { if (part) { const id = sid([fgc, b, d, inv]); const last = runs.at(-1); if (last && last[1] === id) last[0] += part; else runs.push([part, id]); } continue; }
+      const c = m[1].split(';').map(Number);
+      for (let i = 0; i < c.length; i++) {
+        const x = c[i] || 0;
+        if (x === 0) { fgc = null; b = d = inv = false; }
+        else if (x === 1) b = true; else if (x === 2) d = true; else if (x === 22) b = d = false;
+        else if (x === 7) inv = true; else if (x === 27) inv = false; else if (x === 39) fgc = null;
+        else if (x === 38 && c[i + 1] === 2) { fgc = '#' + c.slice(i + 2, i + 5).map((v) => v.toString(16).padStart(2, '0')).join(''); i += 4; }
+      }
+    }
+    return runs;
+  });
+  return { styles, lines: out };
+}
 function draw() {
+  if (SERVE) {
+    const f = toRuns(frame(serveSize.W, serveSize.H).map((l) => fit(l, serveSize.W)));
+    let msg = JSON.stringify({ t: 'frame', ...f });
+    if (msg.length > 90000) msg = JSON.stringify({ t: 'frame', styles: [[null, false, false, false]], lines: f.lines.map((r) => [[r.map((x) => x[0]).join(''), 0]]) }); // the pane's 100k limit
+    if (msg !== prevFrame[0]) { prevFrame = [msg]; process.stdout.write(msg + '\n'); }
+    return;
+  }
   const W = process.stdout.columns || 120, H = process.stdout.rows || 40;
   const lines = frame(W, H).map((l) => fit(l, W) + '\x1b[0m');
   let out = '';
@@ -983,16 +1016,34 @@ if (IS_MAIN) {
     process.stdout.write((flag('--plain') ? strip(out) : out) + '\n');
     process.exit(0);
   }
-  if (!process.stdin.isTTY) { console.error('switchyard watch needs an interactive terminal (or use --once).'); process.exit(1); }
-
-  const restore = () => { process.stdout.write('\x1b[?25h\x1b[?1049l'); try { process.stdin.setRawMode(false); } catch {} };
-  process.on('exit', restore);
+  if (!SERVE && !process.stdin.isTTY) { console.error('switchyard watch needs an interactive terminal (or use --once).'); process.exit(1); }
   process.on('SIGINT', () => process.exit(0));
   process.on('SIGTERM', () => process.exit(0));
-  process.stdout.write('\x1b[?1049h\x1b[?25l'); clearScreen();
-  process.stdin.setRawMode(true);
   process.stdin.setEncoding('utf8');
-  process.stdout.on('resize', () => { clearScreen(); draw(); });
+  if (SERVE) {
+    // ClientKeyEvent names to the raw keys onKey reads
+    const KEYS = { up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', pageup: '\x1b[5~', pagedown: '\x1b[6~', return: '\r', enter: '\r', tab: '\t', backspace: '\x7f', delete: '\x7f', escape: '\x1b', space: ' ' };
+    let buf = '';
+    process.stdin.on('data', (chunk) => {
+      buf += chunk;
+      const parts = buf.split('\n'); buf = parts.pop();
+      for (const line of parts) {
+        let m; try { m = JSON.parse(line); } catch { continue; }
+        if (m.size) { serveSize.W = Math.max(40, m.size[0] | 0); serveSize.H = Math.max(10, m.size[1] | 0); prevFrame = []; draw(); }
+        if (typeof m.key === 'string') {
+          const k = m.ctrl && m.key.length === 1 ? String.fromCharCode(m.key.toLowerCase().charCodeAt(0) - 96) : m.shift && m.key === 'tab' ? '\x1b[Z' : KEYS[m.key] ?? m.key;
+          onKey(k);
+        }
+      }
+    });
+    process.stdin.on('end', () => process.exit(0)); // the pane went away
+  } else {
+    const restore = () => { process.stdout.write('\x1b[?25h\x1b[?1049l'); try { process.stdin.setRawMode(false); } catch {} };
+    process.on('exit', restore);
+    process.stdout.write('\x1b[?1049h\x1b[?25l'); clearScreen();
+    process.stdin.setRawMode(true);
+    process.stdout.on('resize', () => { clearScreen(); draw(); });
+  }
 
   function moveSel(d) {
     const vis = visibleNodes(); if (!vis.length) return;
@@ -1010,7 +1061,8 @@ if (IS_MAIN) {
   }
   function scrollBy(d) { ui.scroll[ui.view] = Math.max(0, (ui.scroll[ui.view] || 0) + d); if (ui.view === 'trace') ui.follow = ui.scroll.trace + d >= ui.maxScroll && d > 0; }
 
-  process.stdin.on('data', (key) => {
+  if (!SERVE) process.stdin.on('data', onKey);
+  function onKey(key) {
     ui.msg = '';
     if (ui.input) {
       const inp = ui.input;
@@ -1075,7 +1127,7 @@ if (IS_MAIN) {
       }
     }
     draw();
-  });
+  }
   function jumpSearch(dir) {
     const n = selNode(); if (!n?.T || !ui.traceQ) return;
     const q = ui.traceQ.toLowerCase(), S = n.T.steps;

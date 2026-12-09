@@ -71,3 +71,18 @@ test('a failing usage read leaves the band drawing', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /agents/ }))?.text).toBeTruthy()
   await ui.unmount()
 })
+
+test('the status line under the prompt is hidden while switchyard is loaded', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>status line from another plugin</Text>
+  })
+  const ui = await $.ui.mount({
+    plugin: 'switchyard',
+    component: 'StatusLine',
+    surface: 'terminal',
+    props: { text: 'status line from another plugin', isManaged: false, isWorking: false, maxRows: 3, scroll: { offset: 0, bodyRows: 3 }, view: {} },
+  } as never)
+  expect(await ui.find({ type: 'Text', text: /status line/ })).toBeUndefined()
+  await ui.unmount()
+})

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.0 (2026-12-09)
+
+### Added
+- `/switchyard:watch` opens the full TUI in a full-window pane inside Claude Code: all tabs and keys; Esc docks it beside the chat; `q` quits; `/switchyard:watch close` closes it. No tmux or second terminal.
+- `watchOnStart` option: open the full TUI by itself when a session starts or is resumed (`claude --resume`).
+- `hideStatusLine` option (default on): the status line under the prompt is hidden while switchyard is loaded. While the full TUI is open, nothing is drawn above the prompt.
+- `scripts/switchyard.mjs --serve`: keys and size in, styled frames out, as JSON lines.
+- README screenshot (`docs/switchyard.svg`), recorded from the real TUI on a fictional repo by `docs/demo/make-demo.mjs`.
+
 ## 0.5.0 (2026-12-09)
 
 ### Added

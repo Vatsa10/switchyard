@@ -5,7 +5,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { SwitchyardLive, SwitchyardMerge } from '../types'
+import type { SwitchyardLive, SwitchyardMerge, SwitchyardTuiFrame } from '../types'
 import {
   HEARTBEAT_MS,
   ago,
@@ -26,9 +26,12 @@ const live = atom({ plugin: 'switchyard', key: 'live' } as const, null, { shape:
 const merges = atom({ plugin: 'switchyard', key: 'merges' } as const, [])
 const tick = atom({ plugin: 'switchyard', key: 'tick' } as const, 0)
 const broken = atom({ plugin: 'switchyard', key: 'broken' } as const, false)
+const TUI = 'switchyard-tui'
+const tuiFrame = atom({ plugin: 'switchyard', key: 'tui' } as const, null)
+const tuiOpen = atom({ plugin: 'switchyard', key: 'tuiOpen' } as const, false)
 
 type Eng = EngineInterface
-type Options = { openOnStart?: boolean; liveFile?: boolean }
+type Options = { openOnStart?: boolean; liveFile?: boolean; watchOnStart?: boolean; hideStatusLine?: boolean }
 type Data = { s: SwitchyardLive; ready: SwitchyardMerge[]; now: number }
 
 // Module state: rebuilt from `$.state` at session.start after a reload.
@@ -38,6 +41,9 @@ const S = {
   writer: null as ReturnType<typeof createWriter> | null,
   liveFile: true,
   openOnStart: false,
+  watchOnStart: false,
+  hideStatusLine: true,
+  tui: null as Awaited<ReturnType<Eng['process']['open']>>['token'] | null,
 }
 
 // Any failure of ours: draw nothing from then on, never throw into the engine.
@@ -143,7 +149,56 @@ async function startSession($: Eng, cwd: string, isInteractive: boolean) {
   })
   quiet(() => refreshMerges($))
   quiet(() => refreshUsage($))
-  if (S.openOnStart && isInteractive) await $.ui.open({ id: PANE, title: 'switchyard', backgroundColor: BG })
+  if (S.watchOnStart && isInteractive) await openTui($, false)
+  else if (S.openOnStart && isInteractive) await $.ui.open({ id: PANE, title: 'switchyard', backgroundColor: BG })
+}
+
+// The full TUI: scripts/switchyard.mjs --serve runs as a child for the session's life; its frames
+// (JSON lines) go to the full-window pane, and the pane's keys and size go back on its stdin.
+async function startTui($: Eng) {
+  if (S.tui) return
+  const { token } = await $.process.open({ argv: ['node', `${$.plugin.root}/scripts/switchyard.mjs`, '--serve'], cwd: await $.session.cwd() })
+  S.tui = token
+  void pumpTui($, token).catch(() => {})
+}
+
+async function pumpTui($: Eng, token: NonNullable<typeof S.tui>) {
+  let buf = ''
+  try {
+    for (;;) {
+      const piece = await $.process.read({ token, as: 'text' })
+      if ('exit' in piece) break
+      if (!('text' in piece) || piece.stream !== 'stdout') continue
+      buf += piece.text
+      const parts = buf.split('\n')
+      buf = parts.pop() ?? ''
+      const last = parts.reverse().find(l => l.startsWith('{"t":"frame"'))
+      if (last) {
+        const m = JSON.parse(last) as { styles: unknown; lines: unknown }
+        await update($, tuiFrame, () => ({ styles: m.styles, lines: m.lines }) as SwitchyardTuiFrame)
+      }
+    }
+  } finally {
+    S.tui = null
+    await update($, tuiFrame, () => null)
+    await update($, tuiOpen, () => false)
+    await $.ui.close({ id: TUI })
+  }
+}
+
+// Asked (the command): the whole window. Unasked (watchOnStart, also on --resume): docked beside the chat.
+async function openTui($: Eng, isAsked: boolean) {
+  await startTui($)
+  const r = await $.ui.open({ id: TUI, title: 'switchyard', backgroundColor: BG, ...(isAsked && { placement: 'full' as const }) })
+  if (r.isPlaced) await update($, tuiOpen, () => true)
+  return r.isPlaced
+}
+
+async function stopTui($: Eng) {
+  const token = S.tui
+  if (token) await $.process.close({ token })
+  await update($, tuiOpen, () => false)
+  await $.ui.close({ id: TUI })
 }
 
 async function rows($: Eng): Promise<Data | null> {
@@ -212,6 +267,8 @@ export const register: Register = (on, options) => {
   const opts = (options ?? {}) as Options
   S.liveFile = opts.liveFile !== false
   S.openOnStart = opts.openOnStart === true
+  S.watchOnStart = opts.watchOnStart === true
+  S.hideStatusLine = opts.hideStatusLine !== false
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -300,6 +357,47 @@ export const register: Register = (on, options) => {
     dispatch($, { t: 'report', agentId: e.agentId, status: e.status })
     return r
   }).catch(($, e, next) => next(e)) // a fault of ours passes the event on as if we were not here
+
+  on('command.run', { command: 'switchyard:watch' }, async ($, e) => {
+    if (e.args.trim() === 'close') {
+      await stopTui($)
+      return { text: 'switchyard TUI closed.' }
+    }
+    const isPlaced = await openTui($, true)
+    return { text: isPlaced ? 'switchyard TUI open: keys go to it, Esc returns to the prompt, q quits it.' : 'This surface cannot show the full TUI here; run node scripts/switchyard.mjs in a terminal.' }
+  }).catch(($, e, next) => next(e)) // our fault: the command file prints how to run the TUI in a terminal
+
+  on('ui.close', async ($, e, next) => {
+    const r = await next(e)
+    if (e.id === TUI) safe($, () => update($, tuiOpen, () => false))
+    return r
+  })
+
+  // The status line (claude-hud or any other) is hidden while switchyard is loaded: the band shows the same.
+  on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
+    if (!S.hideStatusLine || (await read($, broken))) return next(e)
+    const { Box } = $.ui.resolve(e)
+    return <Box />
+  })
+
+  // While the full TUI is open, no rows above the prompt: only the TUI shows.
+  on('ui.render', { component: 'AbovePromptList' }, async ($, e, next) => {
+    if (!(await read($, tuiOpen))) return next(e)
+    return next({ ...e, props: { ...e.props, rows: [] } })
+  })
+
+  on('ui.message', async ($, e, next) => {
+    const token = S.tui
+    if (token && e.element === 'tui') void $.process.send({ token, text: JSON.stringify(e.data) + '\n' }).catch(() => {})
+    return next(e)
+  })
+
+  on('ui.render', { component: 'Pane', requestId: TUI }, async ($, e, next) => {
+    if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
+    const { Client } = $.ui.resolve(e)
+    const frame = await read($, tuiFrame)
+    return <Client key="tui" module="./tui-client.tsx" props={frame} flexGrow={1} height="100%" autoFocus />
+  })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     try {

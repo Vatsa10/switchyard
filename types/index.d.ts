@@ -28,9 +28,10 @@ export type SwitchyardLive = {
   recent: string[];
 };
 export type SwitchyardMerge = { path: string; branch: string; ahead: number };
+export type SwitchyardTuiFrame = { styles: [string | null, boolean, boolean, boolean][]; lines: [string, number][][] } | null;
 
 declare module 'claude-code' {
   interface PluginState {
-    switchyard: { live: Shaped<SwitchyardLive | null>; merges: SwitchyardMerge[]; tick: number; broken: boolean };
+    switchyard: { live: Shaped<SwitchyardLive | null>; merges: SwitchyardMerge[]; tick: number; broken: boolean; tui: SwitchyardTuiFrame; tuiOpen: boolean };
   }
 }

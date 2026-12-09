@@ -2,10 +2,27 @@
 
 Mission control for Claude Code when you run 10-50 subagents across many git worktrees.
 
+![switchyard TUI: a session fanning out to background subagents in worktrees, with permission checks waiting, a failed agent, a timeline and a worktree ready to merge](docs/switchyard.svg)
+
+<sub>Recorded from the real TUI on a fictional repo (`node docs/demo/make-demo.mjs` rebuilds it).</sub>
+
 Three parts:
 - **Pane** (`hooks/`, a Claude Code mod): a band above the prompt and a pane beside the transcript for the session you are in: context, cost, rate limits, agents, and what needs you. It also keeps a live file the TUI reads.
 - **Status line** (`scripts/hud.mjs`): model, branch, cost, context bar, tool counts, todos, worktrees, running agents.
 - **TUI** (`scripts/switchyard.mjs`, `/switchyard:watch`): full-screen, interactive, black + Claude orange, across every session and worktree of a repo.
+
+## Full TUI inside Claude Code
+`/switchyard:watch` opens the whole TUI (tree, all 6 tabs, every key) in a full-window pane inside Claude Code: no second terminal, no tmux. Keys go to it. **Esc** docks it beside the chat (click it to give it the keys again), **q** quits it, and `/switchyard:watch close` closes it. Claude Code keeps Tab and Esc there, so switch tabs with `1`–`6`.
+
+While the full TUI is open nothing else is drawn above the prompt. While switchyard is loaded the status line under the prompt (claude-hud or any other) is hidden, because the band above the prompt shows the same; turn that off with the `hideStatusLine` option.
+
+**Resumed sessions** (`claude --resume`, `claude --continue`): the plugin loads in them like in any session, so `/switchyard:watch` works right away. To have it open by itself on every start and resume, set `watchOnStart`:
+```
+/plugin configure switchyard@<marketplace>     # watchOnStart: true
+```
+Opened by itself it docks beside the chat; click it, or run `/switchyard:watch`, for the whole window.
+
+Under the hood the mod runs `node scripts/switchyard.mjs --serve` for the session: key and size messages go in as JSON lines on stdin, styled frames come out as JSON lines on stdout, and the pane draws them.
 
 ## Pane (in-session)
 Loads with the plugin. It only watches: every hook passes the event on unchanged and does its own work afterwards, unawaited, so it never blocks, changes or delays a tool call, prompt or agent. If any of its hooks fails, the pane and band draw nothing from then on and Claude Code carries on as usual.
@@ -19,7 +36,7 @@ agents 0 running · 0 waiting · 1 done · 0 failed · turn 8s, 0 edits
 ```
 Row 1: model, context bar, cost, rate limits with time to reset. Row 2: agents running · waiting · done · failed. Then what needs you: permission checks waiting on you (amber, with how long), failed agents (red), worktrees ready to merge (green; read from git every 5s).
 
-`/switchyard:pane` docks the same beside the transcript, plus one line per agent (status, description, context, elapsed) and the last 8 log lines. `/switchyard:pane close` closes it. Options (`/plugin configure switchyard@<marketplace>`): `openOnStart` (default false), `liveFile` (default true).
+`/switchyard:pane` docks the same beside the transcript, plus one line per agent (status, description, context, elapsed) and the last 8 log lines. `/switchyard:pane close` closes it. Options (`/plugin configure switchyard@<marketplace>`): `openOnStart` (default false), `liveFile` (default true), `watchOnStart` (default false: open the full TUI on start and resume), `hideStatusLine` (default true).
 
 ### Live file
 `~/.cache/switchyard/live/<sessionId>.json` (or under `$XDG_CACHE_HOME`), written atomically (temp file, then rename), at most twice a second and only when something changed, plus a heartbeat every 2 minutes. Text in it passes through the same credential masker as the TUI (`scripts/redact.mjs`). Files older than 24h are removed when a session starts. Schema version 1:
