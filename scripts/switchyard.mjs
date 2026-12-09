@@ -1166,6 +1166,8 @@ if (IS_MAIN) {
         if (Array.isArray(m.click)) { ui.hover = null; clickAt(m.click[0] | 0, m.click[1] | 0); draw(); }
         if (Array.isArray(m.hover)) { hoverAt(m.hover[0] | 0, m.hover[1] | 0); draw(); }
         if (m.leave) { ui.hover = null; draw(); }
+        // a line from the pane (a command's error or output) where the full TUI hides the transcript; it fades after 8s
+        if (typeof m.note === 'string') { const note = (m.isError ? R : O)(m.note); ui.msg = note; draw(); setTimeout(() => { if (ui.msg === note) { ui.msg = ''; draw(); } }, 8000); }
         if (Array.isArray(m.open)) { // double-click or modifier-click in the pane: open the file under the pointer
           const hit = fileAt(ui.lastText?.[m.open[1] | 0], m.open[0] | 0);
           if (hit) { process.stdout.write(JSON.stringify({ t: 'open', ...hit, editor: EDITOR }) + '\n'); ui.msg = O('opening ') + path.basename(hit.path); }

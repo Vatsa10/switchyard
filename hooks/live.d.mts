@@ -22,3 +22,4 @@ export function headline(s: SwitchyardLive, now: number): {
   limits: { label: string; pct: number; resets: string | null }[];
   counts: [string, number][];
 };
+export function matchCommands<C extends { name: string }>(list: readonly C[], typed: string, max?: number): C[];

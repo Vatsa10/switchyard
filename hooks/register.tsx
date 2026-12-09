@@ -12,6 +12,7 @@ import {
   createWriter,
   headline,
   initState,
+  matchCommands,
   parseWorktrees,
   reduce,
   staleFiles,
@@ -33,6 +34,9 @@ const tuiSel = atom({ plugin: 'switchyard', key: 'tuiSel' } as const, null)
 const chatNonce = atom({ plugin: 'switchyard', key: 'chatNonce' } as const, 0)
 const chatRows = atom({ plugin: 'switchyard', key: 'chatRows' } as const, 1)
 const attachments = atom({ plugin: 'switchyard', key: 'attachments' } as const, [])
+// the box's text while it starts with `/` (for the typeahead), and the text a new box starts with after a completion
+const chatText = atom({ plugin: 'switchyard', key: 'chatText' } as const, '')
+const chatValue = atom({ plugin: 'switchyard', key: 'chatValue' } as const, '')
 
 type Eng = EngineInterface
 type Options = { openOnStart?: boolean; liveFile?: boolean; watchOnStart?: boolean; hideStatusLine?: boolean }
@@ -53,6 +57,7 @@ const S = {
   clipSig: null as string | null,
   clipBusy: false,
   cacheDir: '',
+  cmds: [] as { name: string; description: string }[],
   tui: null as Awaited<ReturnType<Eng['process']['open']>>['token'] | null,
 }
 
@@ -281,7 +286,13 @@ async function deliverChat($: Eng, target: SwitchyardChatTarget, raw: string, is
     // Claude Code never hands a plugin's own $.command.run back to that plugin's hooks, so its own commands run here
     if (name === 'switchyard:watch') return void (args === 'close' ? await stopTui($) : await openTui($, args !== 'dock'))
     if (name === 'switchyard:pane') return void (args === 'close' ? await $.ui.close({ id: PANE }) : await $.ui.open({ id: PANE, title: 'switchyard pane', backgroundColor: BG }))
-    await $.command.run({ command: name, args })
+    // the full TUI hides the transcript, so an error or a command's printed line shows as a toast
+    const out = await $.command.run({ command: name, args }).catch((e: unknown) => {
+      noteTui($, `/${name}: ${(e instanceof Error ? e.message : String(e)).replace(/^.*?\$\.command\.run: /, '')}`, true)
+      return null
+    })
+    const first = out?.text?.split('\n').find(l => l.trim())
+    if (first) noteTui($, `/${name}: ${first.trim().slice(0, 160)}`, false)
     return
   }
   const mention = await findMention($, text)
@@ -341,7 +352,8 @@ async function pasteImage($: Eng, isQuiet = false) {
     try {
       if ((await $.process.run(argv, { timeoutMs: 8000 })).exitCode === 0 && (await $.fs.exists(file))) {
         await update($, attachments, list => [...list, file])
-        await $.ui.focus({ requestId: TUI, key: `chat-${await read($, chatNonce)}` }).catch(() => null) // back to typing
+        await update($, chatNonce, x => x + 1)
+  await $.ui.focus({ requestId: TUI, key: `chat-${await read($, chatNonce)}` }).catch(() => null) // back to typing
         return
       }
     } catch {
@@ -383,6 +395,31 @@ async function watchClipboard($: Eng) {
 }
 
 // The pane's message bar: Claude Code's own prompt is the box (paste, images, undo, copy all native).
+// Every slash command, skill and plugin command the person can run now, read when they start a `/`.
+async function loadCommands($: Eng) {
+  // one row a name (a plugin's command and its skill can share one), descriptions as plain text
+  const plain = (t: string) => t.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+  const seen = new Set<string>()
+  S.cmds = (await $.command.list().catch(() => []))
+    .filter(c => !seen.has(c.name) && !!seen.add(c.name))
+    .map(c => ({ name: c.name, description: plain(c.description ?? '').replace(/\s+/g, ' ').trim() }))
+}
+
+// A line for the TUI's footer: in full screen the transcript, and a toast, are hidden behind it.
+function noteTui($: Eng, note: string, isError: boolean) {
+  if (!S.tui) return $.ui.toast(note)
+  void $.process.send({ token: S.tui, text: JSON.stringify({ note, isError }) + '\n' }).catch(() => {})
+}
+
+// Fill the box with `/name `, as Tab or Enter on a typeahead row does in Claude Code's prompt.
+async function completeCommand($: Eng, name: string) {
+  const text = `/${name} `
+  await $.ui.focus({ requestId: TUI, key: 'paste-image' }).catch(() => null)
+  await update($, chatValue, () => text)
+  await update($, chatText, () => text)
+  await $.ui.focus({ requestId: TUI, key: `chat-${await read($, chatNonce)}` }).catch(() => null)
+}
+
 async function compose($: Eng, target: SwitchyardChatTarget) {
   if (S.tuiFull) {
     await $.ui.focus({ requestId: TUI, key: `chat-${await read($, chatNonce)}` })
@@ -630,7 +667,7 @@ export const register: Register = (on, options) => {
 
   on('ui.render', { component: 'Pane', requestId: TUI }, async ($, e, next) => {
     if (e.surface !== 'terminal' && e.surface !== 'desktop') return next(e)
-    const { Box, Button, Client, Input } = $.ui.resolve(e)
+    const { Box, Button, Client, Input, Text } = $.ui.resolve(e)
     const frame = await read($, tuiFrame)
     const rows = e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 30
     // a prompt can move a full pane aside while its placement still reads 'full': judge by the width it really has
@@ -646,23 +683,46 @@ export const register: Register = (on, options) => {
     const boxRows = await read($, chatRows)
     const files = await read($, attachments)
     const who = sel?.agentId ? `agent "${sel.title.slice(0, 40)}"` : 'the main chat'
+    // the slash typeahead, as in Claude Code's prompt: matches below the box while the name is typed (Down walks
+    // into them), the command in blue once known; nothing is drawn above the box, so its focus never moves
+    const typed = await read($, chatText)
+    const value = await read($, chatValue)
+    const naming = /^\/[\w:.-]*$/.test(typed)
+    const matches = naming ? matchCommands(S.cmds, typed) : []
+    const known = S.cmds.find(c => c.name === /^\/([\w:.-]+)/.exec(typed)?.[1])
+    const width = Math.max(20, e.props.bodyColumns - 4)
+    const extra = matches.length + (known && !naming ? 1 : 0)
     return (
       <Box flexDirection="column" flexGrow={1}>
-        <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, rows - boxRows - 3 - (files.length ? 1 : 0))} />
-        <Box borderStyle="round" borderColor="claude" flexDirection="column">
+        <Client key="tui" module="./tui-client.tsx" props={frame} height={Math.max(8, rows - boxRows - 3 - (files.length ? 1 : 0) - extra)} />
+        <Box key={`box-${nonce}`} borderStyle="round" borderColor={known || matches.length ? 'suggestion' : 'claude'} flexDirection="column">
           <Input
             key={`chat-${nonce}`}
-            placeholder={`Message ${who}  ·  @agent sends to that agent  ·  /commands run`}
+            placeholder={`Message ${who}  ·  @agent sends to that agent  ·  / for commands and skills`}
             rows={boxRows}
-            submitLabel="send"
+            submitLabel={naming && matches.length && !matches.some(c => `/${c.name}` === typed) ? 'complete' : known ? 'run' : 'send'}
             autoFocus
+            {...(value && { value })}
             onInput={text => {
+              // what the typeahead reads: the first line while it starts with `/`
+              const slash = text.startsWith('/') ? text.split('\n')[0] : ''
+              if (slash && !S.cmds.length) void loadCommands($).then(() => update($, chatText, () => slash)).catch(() => {})
+              else if (slash === '/' ) void loadCommands($).catch(() => {}) // fresh each time a command starts
+              if (slash !== typed) void update($, chatText, () => slash).catch(() => {})
               // the box grows a row per line, as Claude Code's prompt does
               const width = Math.max(20, e.props.bodyColumns - 6)
               const need = Math.min(10, text.split('\n').reduce((n, l) => n + Math.max(1, Math.ceil(l.length / width)), 0))
               if (need !== boxRows) void update($, chatRows, () => need).catch(() => {})
             }}
             onSubmit={text => {
+              // Enter on a name still being typed completes it to the top match, as Tab does in Claude Code
+              const name = /^\/([\w:.-]*)$/.exec(text.trim())?.[1]
+              if (name !== undefined && !S.cmds.some(c => c.name === name)) {
+                const top = matchCommands(S.cmds, `/${name}`)[0]
+                if (top) return void completeCommand($, top.name).catch(() => {})
+              }
+              void update($, chatText, () => '').catch(() => {})
+              void update($, chatValue, () => '').catch(() => {})
               const sent = files.length ? `${text}\n\n${files.map(f => `[Attached image: ${f}]`).join('\n')}` : text
               void deliverChat($, sel, sent, true).catch(err => $.ui.log(`switchyard send: ${String(err)}`, { to: 'debug' }))
               void update($, chatNonce, n => n + 1).catch(() => {})
@@ -671,6 +731,18 @@ export const register: Register = (on, options) => {
             }}
           />
         </Box>
+        {matches.map((c, i) => (
+          <Button key={`cmd-${c.name}`} plain onPress={() => void completeCommand($, c.name).catch(() => {})}>
+            <Text color="suggestion" bold={i === 0}>{`/${c.name}`.padEnd(Math.max(30, c.name.length + 3))}</Text>
+            <Text dimColor>{c.description.slice(0, Math.max(0, width - Math.max(30, c.name.length + 3) - 2))}</Text>
+          </Button>
+        ))}
+        {known && !naming ? (
+          <Text>
+            <Text color="suggestion" bold>{`/${known.name}`}</Text>
+            <Text dimColor>{`  ${known.description}`.slice(0, Math.max(0, width - known.name.length - 1))}</Text>
+          </Text>
+        ) : null}
         <Box flexDirection="row" gap={2}>
           <Button key="paste-image" label="Paste image" onPress={() => void pasteImage($).catch(() => {})} />
           {files.map(f => (

@@ -103,3 +103,13 @@ test('parseWorktrees reads porcelain output', () => {
   assert.deepEqual(L.parseWorktrees('worktree /r\nHEAD abc\nbranch refs/heads/main\n\nworktree /r/.claude/worktrees/x\nHEAD def\nbranch refs/heads/agent/x\n\nworktree /d\nHEAD 123\ndetached\n'),
     [{ path: '/r', branch: 'main' }, { path: '/r/.claude/worktrees/x', branch: 'agent/x' }, { path: '/d', branch: null }]);
 });
+
+test('slash typeahead: prefix first, then a part of the name, then anywhere', async () => {
+  const { matchCommands } = await import('../hooks/live.mjs');
+  const list = ['clear', 'compact', 'caveman:caveman-help', 'switchyard:watch', 'cost', 'context'].map((name) => ({ name }));
+  assert.deepEqual(matchCommands(list, '/co').map((c) => c.name), ['cost', 'compact', 'context']);
+  assert.deepEqual(matchCommands(list, '/watch').map((c) => c.name), ['switchyard:watch']);
+  assert.deepEqual(matchCommands(list, '/help').map((c) => c.name), ['caveman:caveman-help']);
+  assert.deepEqual(matchCommands(list, '/zzz'), []);
+  assert.equal(matchCommands(list, '/', 3).length, 3);
+});

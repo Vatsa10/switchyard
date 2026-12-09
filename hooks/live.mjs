@@ -149,3 +149,12 @@ export function headline(s, now) {
     counts: ['running', 'waiting', 'done', 'failed'].map((k) => [k, s.agents.filter((a) => a.status === k).length]),
   };
 }
+
+// The chat box's slash typeahead, as Claude Code's prompt orders it: names that start with what was typed first,
+// then names with a part (after `:` or `-`) that starts with it, then names that contain it.
+export function matchCommands(list, typed, max = 6) {
+  const q = typed.replace(/^\//, '').toLowerCase();
+  const rank = (n) => n.startsWith(q) ? 0 : n.split(/[:\-]/).some((p) => p.startsWith(q)) ? 1 : n.includes(q) ? 2 : 3;
+  return list.map((c) => [rank(c.name.toLowerCase()), c]).filter(([r]) => r < 3)
+    .sort((a, b) => a[0] - b[0] || a[1].name.length - b[1].name.length || a[1].name.localeCompare(b[1].name)).slice(0, max).map(([, c]) => c);
+}
