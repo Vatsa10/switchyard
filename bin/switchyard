@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+# usage: switchyard watch [--since 24] [--no-ai] | switchyard statusline
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+case "$1" in
+  statusline) shift; exec node "$DIR/scripts/hud.mjs" "$@" ;;
+  watch|"") [ "$1" = watch ] && shift; exec node "$DIR/scripts/switchyard.mjs" "$@" ;;
+  *) exec node "$DIR/scripts/switchyard.mjs" "$@" ;;
+esac
