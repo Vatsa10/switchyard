@@ -57,6 +57,16 @@ function safe($: Eng, fn: () => unknown) {
   }
 }
 
+// Best-effort reads (usage, git): a miss leaves the last values on screen and breaks nothing.
+function quiet(fn: () => unknown) {
+  try {
+    const r = fn() as Promise<unknown> | undefined
+    if (r && typeof r.catch === 'function') r.catch(() => {})
+  } catch {
+    // ignored on purpose
+  }
+}
+
 function dispatch($: Eng, ev: LiveEvent) {
   safe($, () => {
     const next = reduce(S.state, { now: Date.now(), ...ev })
@@ -115,8 +125,10 @@ async function startLiveFile($: Eng) {
   })
   S.writer.push(S.state)
   $.clock.every(HEARTBEAT_MS, () => safe($, () => S.writer?.touch(S.state)))
-  if (await $.fs.exists(dir)) {
+  try {
     for (const name of staleFiles(await $.fs.list(dir), Date.now())) await $.fs.remove(`${dir}/${name}`)
+  } catch {
+    // cleanup is best effort: another session may have removed the same file
   }
 }
 
@@ -124,14 +136,13 @@ async function startSession($: Eng, cwd: string, isInteractive: boolean) {
   S.state = (await read($, live)) ?? initState()
   S.state = reduce(S.state, { t: 'session', sessionId: await $.session.id(), cwd })
   await update($, live, () => S.state)
-  await $.command.register({ name: 'switchyard:pane', description: 'Open the switchyard pane; "close" closes it', argumentHint: '[close]' })
   if (S.liveFile) await startLiveFile($)
-  $.clock.every(5000, () => safe($, () => refreshMerges($)))
+  $.clock.every(5000, () => quiet(() => refreshMerges($)))
   $.clock.every(1000, () => {
     if (S.state.pending.length || S.state.agents.some(a => a.status === 'running' || a.status === 'waiting')) safe($, () => update($, tick, n => n + 1))
   })
-  safe($, () => refreshMerges($))
-  safe($, () => refreshUsage($))
+  quiet(() => refreshMerges($))
+  quiet(() => refreshUsage($))
   if (S.openOnStart && isInteractive) await $.ui.open({ id: PANE, title: 'switchyard', backgroundColor: BG })
 }
 
@@ -146,22 +157,22 @@ async function rows($: Eng): Promise<Data | null> {
 function draw($: Eng, e: Parameters<Eng['ui']['resolve']>[0], d: Data, maxRows: number, columns: number) {
   const { Box, Text } = $.ui.resolve(e)
   const { s, ready, now } = d
-  const h = headline(s, now)
+  const hl = headline(s, now)
   const barW = 10
-  const fill = h.pct == null ? 0 : Math.round((h.pct / 100) * barW)
-  const ctxColor = h.pct == null ? ORANGE : h.pct >= 85 ? 'error' : h.pct >= 65 ? 'warning' : ORANGE
+  const fill = hl.pct == null ? 0 : Math.round((hl.pct / 100) * barW)
+  const ctxColor = hl.pct == null ? ORANGE : hl.pct >= 85 ? 'error' : hl.pct >= 65 ? 'warning' : ORANGE
   const cut = (t: string, n = columns - 2) => (t.length > n ? t.slice(0, Math.max(1, n - 1)) + '…' : t)
   const out = []
   out.push(
     <Text>
-      <Text color={ORANGE} bold>✻ {h.model}</Text>
+      <Text color={ORANGE} bold>✻ {hl.model}</Text>
       <Text dimColor> · ctx </Text>
       <Text color={ctxColor}>{'█'.repeat(fill)}</Text>
-      <Text dimColor>{'░'.repeat(barW - fill)} {h.pct == null ? '—' : h.pct + '%'}</Text>
+      <Text dimColor>{'░'.repeat(barW - fill)} {hl.pct == null ? '—' : hl.pct + '%'}</Text>
       {s.context.compactions > 0 && <Text dimColor> ⟳{s.context.compactions}</Text>}
-      {h.usd && <Text dimColor> · </Text>}
-      {h.usd && <Text color={ORANGE}>{h.usd}</Text>}
-      {h.limits.map(l => (
+      {hl.usd && <Text dimColor> · </Text>}
+      {hl.usd && <Text color={ORANGE}>{hl.usd}</Text>}
+      {hl.limits.map(l => (
         <Text>
           <Text dimColor> · {l.label} </Text>
           <Text color={l.pct >= 90 ? 'error' : l.pct >= 70 ? 'warning' : 'text'}>{l.pct}%</Text>
@@ -170,7 +181,7 @@ function draw($: Eng, e: Parameters<Eng['ui']['resolve']>[0], d: Data, maxRows: 
       ))}
     </Text>,
   )
-  const c = Object.fromEntries(h.counts)
+  const c = Object.fromEntries(hl.counts)
   out.push(
     <Text>
       <Text dimColor>agents </Text>
@@ -215,7 +226,7 @@ export const register: Register = (on, options) => {
     }
     const r = await $.ui.open({ id: PANE, title: 'switchyard', backgroundColor: BG })
     return { text: r.isPlaced ? 'switchyard pane opened.' : 'This surface has no room for a pane; the band above the prompt shows the same.' }
-  })
+  }).catch(($, e, next) => next(e)) // our fault: the command file tells the model the pane is not loaded
 
   on('classic.UserPromptSubmit', async ($, e, next) => {
     const r = await next(e)
@@ -240,7 +251,7 @@ export const register: Register = (on, options) => {
       ctx: u ? (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) : undefined,
       out: u?.output_tokens ?? 0,
     })
-    if (!e.agentId) safe($, () => refreshUsage($))
+    if (!e.agentId) quiet(() => refreshUsage($))
     return r
   })
 
@@ -248,7 +259,7 @@ export const register: Register = (on, options) => {
     const r = await next(e)
     if (!('agentId' in e && e.agentId)) {
       dispatch($, { t: 'turn.end', reason: e.reason })
-      safe($, () => refreshUsage($))
+      quiet(() => refreshUsage($))
     }
     return r
   })
@@ -256,7 +267,7 @@ export const register: Register = (on, options) => {
   on('session.compact', async ($, e, next) => {
     const r = await next(e)
     dispatch($, { t: 'compact', agentId: e.agentId })
-    safe($, () => refreshUsage($))
+    quiet(() => refreshUsage($))
     return r
   }).catch(($, e, next) => next(e)) // a fault of ours passes the event on as if we were not here
 
