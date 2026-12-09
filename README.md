@@ -12,15 +12,19 @@ Three parts:
 - **TUI** (`scripts/switchyard.mjs`, `/switchyard:watch`): full-screen, interactive, black + Claude orange, across every session and worktree of a repo.
 
 ## Full TUI inside Claude Code
-`/switchyard:watch` opens the whole TUI (tree, all 6 tabs, every key) in a full-window pane inside Claude Code: no second terminal, no tmux. Keys go to it. **Esc** docks it beside the chat (click it to give it the keys again), **q** quits it, and `/switchyard:watch close` closes it. Claude Code keeps Tab and Esc there, so switch tabs with `1`–`6`.
+`/switchyard:watch` opens the whole TUI (tree, all 6 tabs, every key) beside the chat, inside Claude Code: no second terminal, no tmux. The prompt stays Claude Code's own and stays in view, so chatting, copy, undo and image paste work as always.
 
-While the full TUI is open nothing else is drawn above the prompt. While switchyard is loaded the status line under the prompt (claude-hud or any other) is hidden, because the band above the prompt shows the same; turn that off with the `hideStatusLine` option.
+- **Click** a session or subagent in the tree to open its chat (the trace tab); click a tab label to switch tabs.
+- **Keys**: click the TUI to give it the keys; **Esc** gives them back to the prompt. Claude Code keeps Tab there, so switch tabs with `1`–`6`. **q** quits the TUI.
+- `/switchyard:watch full` gives it the whole window; `/switchyard:watch close` closes it.
+
+While the TUI is open nothing else is drawn above the prompt. While switchyard is loaded the status line under the prompt (claude-hud or any other) is hidden, because the band above the prompt shows the same; turn that off with the `hideStatusLine` option.
 
 **Resumed sessions** (`claude --resume`, `claude --continue`): the plugin loads in them like in any session, so `/switchyard:watch` works right away. To have it open by itself on every start and resume, set `watchOnStart`:
 ```
 /plugin configure switchyard@<marketplace>     # watchOnStart: true
 ```
-Opened by itself it docks beside the chat; click it, or run `/switchyard:watch`, for the whole window.
+Opened by itself it docks beside the chat, like `/switchyard:watch`.
 
 Under the hood the mod runs `node scripts/switchyard.mjs --serve` for the session: key and size messages go in as JSON lines on stdin, styled frames come out as JSON lines on stdout, and the pane draws them.
 

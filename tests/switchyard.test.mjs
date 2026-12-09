@@ -354,5 +354,13 @@ test('--serve: size and keys in as JSON lines, styled frames out', async () => {
     await until((f) => /\[2 trace\]/.test(text(f).join('\n')));
     p.stdin.write('{"key":"down"}\n{"key":"1"}\n');
     await until((f) => /Dummy sync job/.test(text(f).slice(3).join('\n')) && /\[1 summary\]/.test(text(f).join('\n')));
+    // click a subagent row: its chat (trace) opens; click a tab label: that tab
+    const cur = text(frames.at(-1));
+    const y = cur.findIndex((l, i) => i > 2 && l.split('│')[0].includes('Dummy failing job'));
+    p.stdin.write(JSON.stringify({ click: [6, y] }) + '\n');
+    await until((f) => /\[2 trace\]/.test(text(f)[3]) && text(f).some((l) => l.startsWith('▌') && l.includes('Dummy failing job')));
+    const tabsRow = text(frames.at(-1))[3];
+    p.stdin.write(JSON.stringify({ click: [tabsRow.indexOf('6 timeline') + 1, 3] }) + '\n');
+    await until((f) => /\[6 timeline\]/.test(text(f)[3]));
   } finally { p.kill(); }
 });

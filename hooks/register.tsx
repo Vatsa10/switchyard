@@ -186,10 +186,10 @@ async function pumpTui($: Eng, token: NonNullable<typeof S.tui>) {
   }
 }
 
-// Asked (the command): the whole window. Unasked (watchOnStart, also on --resume): docked beside the chat.
-async function openTui($: Eng, isAsked: boolean) {
+// Docked beside the chat, so the prompt stays Claude Code's own (copy, undo, image paste); `full` asks for the whole window.
+async function openTui($: Eng, isFull: boolean) {
   await startTui($)
-  const r = await $.ui.open({ id: TUI, title: 'switchyard', backgroundColor: BG, ...(isAsked && { placement: 'full' as const }) })
+  const r = await $.ui.open({ id: TUI, title: 'switchyard', backgroundColor: BG, ...(isFull && { placement: 'full' as const }) })
   if (r.isPlaced) await update($, tuiOpen, () => true)
   return r.isPlaced
 }
@@ -363,8 +363,8 @@ export const register: Register = (on, options) => {
       await stopTui($)
       return { text: 'switchyard TUI closed.' }
     }
-    const isPlaced = await openTui($, true)
-    return { text: isPlaced ? 'switchyard TUI open: keys go to it, Esc returns to the prompt, q quits it.' : 'This surface cannot show the full TUI here; run node scripts/switchyard.mjs in a terminal.' }
+    const isPlaced = await openTui($, e.args.trim() === 'full')
+    return { text: isPlaced ? 'switchyard TUI open beside the chat. Click it for its keys (Esc gives them back to the prompt); /switchyard:watch full for the whole window.' : 'This surface cannot show the full TUI here; run node scripts/switchyard.mjs in a terminal.' }
   }).catch(($, e, next) => next(e)) // our fault: the command file prints how to run the TUI in a terminal
 
   on('ui.close', async ($, e, next) => {

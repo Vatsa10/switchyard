@@ -13,6 +13,10 @@ const Tui: ClientModule<JsonValue, Local> = (props, surface) => {
   const size = `${surface.columns}x${surface.rows}`
   if (!surface.state) {
     surface.onKey(k => surface.post({ key: k.key, ...(k.ctrl && { ctrl: true }), ...(k.shift && { shift: true }) }))
+    // a left click on a tree row opens that agent's chat; on a tab label, that tab
+    surface.onPointer(p => {
+      if (p.type === 'down' && (p.button ?? 'left') === 'left') surface.post({ click: [p.x, p.y] })
+    })
   }
   if (surface.columns > 0 && surface.state?.size !== size) {
     surface.post({ size: [surface.columns, surface.rows] })

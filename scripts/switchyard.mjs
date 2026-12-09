@@ -840,7 +840,7 @@ function frame(W, H) {
   // left: tree
   const vis = visibleNodes();
   if (!vis.find((n) => n.key === ui.sel) && vis[0]) ui.sel = vis[0].key;
-  const left = [];
+  const left = [], leftKeys = [];
   let lastWt = null;
   const selRowIdx = { i: 0 };
   for (const n of vis) {
@@ -848,13 +848,14 @@ function frame(W, H) {
     if (ui.group === 'wt' && wk !== lastWt) {
       lastWt = wk;
       const inW = vis.filter((x) => (x.wt?.path || '-') === wk);
-      left.push(P('⎇ ' + wtLabel(n.wt)) + D(`  ${inW.filter((x) => x.status === 'running').length}/${inW.length} live`));
+      left.push(P('⎇ ' + wtLabel(n.wt)) + D(`  ${inW.filter((x) => x.status === 'running').length}/${inW.length} live`)); leftKeys.push(null);
     }
     const el = n.start ? D(' ' + fmtDur((n.end || Date.now()) - n.start)) : '';
     const ind = n.kind === 'session' ? '' : '  '.repeat(Math.max(0, n.depth - 1)) + D('└ ');
     const ic = n.kind === 'session' ? (n.status === 'running' ? O('●') : n.status === 'yours' ? B('●') : D('●')) : icon(n);
     const label = n.kind === 'session' ? Wh(n.title) : n.title;
     const row = `${ind}${ic} ${label}${n.call?.iso ? P(' ⎇') : ''}${el}`;
+    leftKeys.push(n.key);
     if (n.key === ui.sel) { selRowIdx.i = left.length; left.push(selBg(fit(O('▌') + row, LW))); } else left.push(' ' + row);
   }
   if (!vis.length) left.push(D(ui.filter || ui.attention ? ' no matches' : ' no sessions'));
@@ -862,6 +863,7 @@ function frame(W, H) {
   if (selRowIdx.i < ui.treeTop) ui.treeTop = selRowIdx.i;
   if (selRowIdx.i >= ui.treeTop + bodyH) ui.treeTop = selRowIdx.i - bodyH + 1;
   const leftShown = left.slice(ui.treeTop, ui.treeTop + bodyH);
+  ui.hit = { LW, treeKeys: leftKeys.slice(ui.treeTop, ui.treeTop + bodyH), top: 3 }; // for clicks
   // right: tabs + content
   const n = selNode();
   const tabs = VIEWS.map((v, i) => v === ui.view ? O(bold(`[${i + 1} ${v}]`)) : D(` ${i + 1} ${v} `)).join(' ');
@@ -1000,8 +1002,24 @@ function startParser() {
 function rebuild(msg = {}) { if (parser) parser.postMessage(msg); else buildTree(); }
 function tick() { frameNo++; if (!parser) buildTree(); draw(); }
 
+// A click at cell (x, y) of the last frame: a tree row opens that session's or agent's chat (trace);
+// a tab label switches to that tab.
+function clickAt(x, y) {
+  const h = ui.hit; if (!h) return;
+  const row = y - h.top;
+  if (row < 0) return;
+  if (h.LW && x < h.LW) {
+    const key = h.treeKeys[row]; if (!key) return;
+    ui.sel = key; ui.view = 'trace'; ui.follow = true; ui.cursor.trace = -1; ui.scroll.summary = 0; ui.scroll.diff = 0;
+    return;
+  }
+  if (row === 0) {
+    let pos = h.LW ? h.LW + 3 : 1;
+    for (const v of VIEWS) { const len = v.length + 4; if (x >= pos && x < pos + len) { ui.view = v; return; } pos += len + 1; }
+  }
+}
 const IS_MAIN = isMainThread && (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-export { redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
+export { clickAt, redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
     buildTree();
@@ -1030,6 +1048,7 @@ if (IS_MAIN) {
       for (const line of parts) {
         let m; try { m = JSON.parse(line); } catch { continue; }
         if (m.size) { serveSize.W = Math.max(40, m.size[0] | 0); serveSize.H = Math.max(10, m.size[1] | 0); prevFrame = []; draw(); }
+        if (Array.isArray(m.click)) { clickAt(m.click[0] | 0, m.click[1] | 0); draw(); }
         if (typeof m.key === 'string') {
           const k = m.ctrl && m.key.length === 1 ? String.fromCharCode(m.key.toLowerCase().charCodeAt(0) - 96) : m.shift && m.key === 'tab' ? '\x1b[Z' : KEYS[m.key] ?? m.key;
           onKey(k);
