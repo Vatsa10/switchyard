@@ -319,7 +319,7 @@ export function drawPane(
     <Box key="trend">{trendLine(el, hv.trend, w)}</Box>,
     // Claude Code lets the person drag the dock's edge (and keeps the width); nothing says so unless we do
     <Box key="resize">
-      <Text dimColor wrap="wrap">drag the │ edge to resize</Text>
+      <Text dimColor wrap="wrap">drag the │ edge to resize · wheel or ↑↓ to scroll</Text>
     </Box>,
   )
   return <Box flexDirection="column">{out}</Box>

@@ -1001,7 +1001,9 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column" backgroundColor={BG}>
           {drawPane(el, await read($, harness), {
             columns: e.props.bodyColumns,
-            rows: e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 30,
+            // everything is drawn and Claude Code scrolls the pane (wheel, arrows, page keys); fitting it to the
+            // window would leave nothing to scroll
+            rows: Number.MAX_SAFE_INTEGER,
             now: Date.now(),
             onKeep: id => quietly(setLesson($, id, 'kept')),
             onDrop: id => quietly(setLesson($, id, 'dropped')),
