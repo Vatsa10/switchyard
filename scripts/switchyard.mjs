@@ -539,7 +539,10 @@ function humanize(s) {
 }
 // Files open in the person's editor: SWITCHYARD_EDITOR (default VS Code's `code`).
 const EDITOR = process.env.SWITCHYARD_EDITOR || 'code';
-const editorUrl = (abs, line) => ({ code: 'vscode', cursor: 'cursor', windsurf: 'windsurf' })[EDITOR] ? `${({ code: 'vscode', cursor: 'cursor', windsurf: 'windsurf' })[EDITOR]}://file${abs}${line ? ':' + line : ''}` : `file://${abs}`;
+// In VS Code's terminal (Cursor and Windsurf say vscode too) a file:// link opens in that window's editor, with no
+// trip through the OS; set SWITCHYARD_EDITOR to pick another editor.
+const IN_VSCODE = !process.env.SWITCHYARD_EDITOR && process.env.TERM_PROGRAM === 'vscode';
+const editorUrl = (abs, line) => IN_VSCODE ? `file://${abs}` : ({ code: 'vscode', cursor: 'cursor', windsurf: 'windsurf' })[EDITOR] ? `${({ code: 'vscode', cursor: 'cursor', windsurf: 'windsurf' })[EDITOR]}://file${abs}${line ? ':' + line : ''}` : `file://${abs}`;
 // In a terminal, a file name is an OSC 8 hyperlink: Cmd+click (or Ctrl+click) opens it, and text selection still works.
 const link = (text, abs) => (ONCE || !abs || !path.isAbsolute(abs)) ? text : `\x1b]8;;${editorUrl(abs)}\x1b\\${text}\x1b]8;;\x1b\\`;
 // The file a click landed on: the path-like token under column x of a drawn line, matched against the files the

@@ -407,7 +407,8 @@ test('file names: hyperlinks keep widths right, and a click resolves the file it
   const l = `\x1b]8;;vscode://file/a/b.js\x1b\\b.js\x1b]8;;\x1b\\`;
   assert.equal(sy.vlen('x ' + l), 6);
   assert.equal(sy.strip(sy.fit(l + ' tail', 4)), 'b.j…');
-  assert.equal(sy.editorUrl('/r/x.js', 12), 'vscode://file/r/x.js:12');
+  // inside VS Code's terminal links are file:// (tested below)
+  if (process.env.TERM_PROGRAM !== 'vscode' || process.env.SWITCHYARD_EDITOR) assert.equal(sy.editorUrl('/r/x.js', 12), 'vscode://file/r/x.js:12');
   const T = sy.newT('/t.jsonl', 'agent');
   T.files.set('/repo/src/limiter.js', { add: 1, del: 0 });
   const n = { T, wt: { path: '/repo' } };
@@ -491,4 +492,12 @@ test('serve frames carry file links, so the pane can draw them for Cmd+click', (
   const linked = f.lines[0].find(([, id]) => f.styles[id][4]);
   assert.deepEqual([linked[0], f.styles[linked[1]][4]], ['b.js', sy.editorUrl('/r/b.js')]);
   assert.equal(f.lines[0].map(([t]) => t).join(''), 'a b.js c');
+});
+
+test("in VS Code's terminal, file links are file:// so Cmd+click opens them in that window", async () => {
+  const { execFileSync } = await import('node:child_process');
+  const env = { ...process.env, TERM_PROGRAM: 'vscode' }; delete env.SWITCHYARD_EDITOR;
+  const url = (e) => execFileSync(process.execPath, ['--input-type=module', '-e', `import('${new URL('../scripts/switchyard.mjs', import.meta.url).pathname}').then(m => console.log(m.editorUrl('/r/x.js')))`], { env: e }).toString().trim();
+  assert.equal(url(env), 'file:///r/x.js');
+  assert.equal(url({ ...env, SWITCHYARD_EDITOR: 'code' }), 'vscode://file/r/x.js');
 });
