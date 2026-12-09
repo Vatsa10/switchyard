@@ -133,7 +133,14 @@ const frameSvg = (f, i) => {
       const n = [...text].length;
       if (inv) out.push(`<rect x="${(PAD + x * CW).toFixed(1)}" y="${PAD + 26 + y * LH}" width="${(n * CW).toFixed(1)}" height="${LH}" fill="${fg || '#f0f0f0'}"/>`);
       const fill = inv ? '#000' : fg || '#f0f0f0';
-      spans.push(`<tspan x="${(PAD + x * CW).toFixed(1)}" textLength="${(n * CW).toFixed(1)}" lengthAdjust="spacingAndGlyphs" fill="${fill}"${bold ? ' font-weight="700"' : ''}${dim ? ' opacity="0.6"' : ''}>${esc(text)}</tspan>`);
+      const attrs = `fill="${fill}"${bold ? ' font-weight="700"' : ''}${dim ? ' opacity="0.6"' : ''}`;
+      // one tspan per word at its exact cell: spaces never collapse, and only letter spacing is adjusted, never glyph size
+      let cx = x;
+      for (const tok of text.split(/( +)/)) {
+        const k = [...tok].length;
+        if (k && tok[0] !== ' ') spans.push(`<tspan x="${(PAD + cx * CW).toFixed(1)}" textLength="${(k * CW).toFixed(1)}" lengthAdjust="spacing" ${attrs}>${esc(tok)}</tspan>`);
+        cx += k;
+      }
       x += n;
     }
     out.push(`<text y="${PAD + 26 + y * LH + 13}">${spans.join('')}</text>`);
