@@ -1,6 +1,6 @@
 // Builds a fictional repo with worktrees, a session that fans out to background subagents, and a live file,
-// then records real frames of the TUI (`--serve`) and writes docs/switchyard.svg, an animated screenshot.
-// Usage: node docs/demo/make-demo.mjs
+// then records real frames of the TUI (`--serve`) and writes docs/switchyard.gif.
+// Usage: node docs/demo/make-demo.mjs   (needs Google Chrome and ffmpeg; CHROME=<path> to point at another Chrome)
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +9,6 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, '..', '..', 'scripts', 'switchyard.mjs');
-const OUT = path.join(HERE, '..', 'switchyard.svg');
 const COLS = 150, ROWS = 26;
 
 const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'switchyard-demo-')));
@@ -120,39 +119,28 @@ send({ key: '4' }); await snap();                              // merge
 p.kill();
 fs.rmSync(base, { recursive: true, force: true });
 
-// ---- SVG ----
-const CW = 8.4, LH = 17, PAD = 14, W = Math.ceil(COLS * CW + PAD * 2), H = ROWS * LH + PAD * 2 + 26;
-const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const SHOW = 2.6, total = SHOW * frames.length;
-const frameSvg = (f, i) => {
-  const out = [];
-  f.lines.forEach((runs, y) => {
-    let x = 0; const spans = [];
-    for (const [text, id] of runs) {
-      const [fg, bold, dim, inv] = f.styles[id] || [];
-      const n = [...text].length;
-      if (inv) out.push(`<rect x="${(PAD + x * CW).toFixed(1)}" y="${PAD + 26 + y * LH}" width="${(n * CW).toFixed(1)}" height="${LH}" fill="${fg || '#f0f0f0'}"/>`);
-      const fill = inv ? '#000' : fg || '#f0f0f0';
-      const attrs = `fill="${fill}"${bold ? ' font-weight="700"' : ''}${dim ? ' opacity="0.6"' : ''}`;
-      // one tspan per word at its exact cell: spaces never collapse, and only letter spacing is adjusted, never glyph size
-      let cx = x;
-      for (const tok of text.split(/( +)/)) {
-        const k = [...tok].length;
-        if (k && tok[0] !== ' ') spans.push(`<tspan x="${(PAD + cx * CW).toFixed(1)}" textLength="${(k * CW).toFixed(1)}" lengthAdjust="spacing" ${attrs}>${esc(tok)}</tspan>`);
-        cx += k;
-      }
-      x += n;
-    }
-    out.push(`<text y="${PAD + 26 + y * LH + 13}">${spans.join('')}</text>`);
-  });
-  return `<g class="f" style="animation-delay:${(i * SHOW).toFixed(1)}s">${out.join('')}</g>`;
-};
-const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="ui-monospace,SFMono-Regular,Menlo,Consolas,monospace" font-size="14" xml:space="preserve">
-<style>.f{opacity:0;animation:show ${total}s infinite steps(1)}@keyframes show{0%{opacity:1}${(100 / frames.length).toFixed(3)}%{opacity:0}100%{opacity:0}}</style>
-<rect width="100%" height="100%" rx="10" fill="#000"/>
-<circle cx="${PAD + 6}" cy="${PAD + 4}" r="6" fill="#ff5f57"/><circle cx="${PAD + 26}" cy="${PAD + 4}" r="6" fill="#febc2e"/><circle cx="${PAD + 46}" cy="${PAD + 4}" r="6" fill="#28c840"/>
-${frames.map(frameSvg).join('\n')}
-</svg>
-`;
-fs.writeFileSync(OUT, svg);
-console.log(`wrote ${OUT}: ${frames.length} frames, ${(svg.length / 1024).toFixed(0)} KB`);
+// ---- image: each frame as HTML, screenshotted by headless Chrome, joined into a GIF by ffmpeg ----
+const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const OUT_GIF = path.join(HERE, '..', 'switchyard.gif');
+const shots = fs.mkdtempSync(path.join(os.tmpdir(), 'switchyard-shots-'));
+const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const PX = { w: 1320, h: ROWS * 18 + 84 };
+frames.forEach((f, i) => {
+  const lines = f.lines.map((runs) => runs.map(([text, id]) => {
+    const [fg, bold, dim, inv] = f.styles[id] || [];
+    const st = [inv ? `background:${fg || '#f0f0f0'};color:#000` : `color:${fg || '#f0f0f0'}`, bold && 'font-weight:700', dim && 'opacity:.6'].filter(Boolean).join(';');
+    // fixed width per run: a glyph wider than a cell (⎇ ✓ ◷) never shifts the columns after it
+    return `<span style="${st};display:inline-block;width:${[...text].length}ch;overflow:visible">${esc(text)}</span>`;
+  }).join('')).join('\n');
+  fs.writeFileSync(path.join(shots, `f${i}.html`), `<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;background:#1b1b1b}.win{margin:0;background:#000;border-radius:10px;padding:12px 14px;width:${PX.w - 28}px;height:${PX.h - 24}px;box-sizing:border-box}
+.dots span{display:inline-block;width:12px;height:12px;border-radius:6px;margin-right:8px}
+pre{margin:10px 0 0;font:14px/18px Menlo,monospace;color:#f0f0f0;white-space:pre;overflow:hidden}</style>
+<div class="win"><div class="dots"><span style="background:#ff5f57"></span><span style="background:#febc2e"></span><span style="background:#28c840"></span></div><pre>${lines}</pre></div>`);
+  execFileSync(CHROME, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2', `--window-size=${PX.w - 28},${PX.h - 24}`,
+    `--screenshot=${path.join(shots, `f${i}.png`)}`, 'file://' + path.join(shots, `f${i}.html`)], { stdio: 'ignore', timeout: 60000 });
+});
+execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-framerate', '1/2.6', '-i', path.join(shots, 'f%d.png'),
+  '-vf', 'scale=iw/1.5:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=none', '-loop', '0', OUT_GIF]);
+fs.copyFileSync(path.join(shots, 'f0.png'), path.join(shots, 'first.png'));
+console.log(`wrote ${OUT_GIF}: ${frames.length} frames, ${(fs.statSync(OUT_GIF).size / 1024).toFixed(0)} KB; frames in ${shots}`);
