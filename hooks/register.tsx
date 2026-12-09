@@ -1,4 +1,4 @@
-// switchyard pane: watches the session and draws a compact band above the prompt, a docked pane,
+// switchyard pane: watches the session and draws a compact panel below the prompt, a docked pane,
 // and a live file per session for the TUI. It only observes: every hook passes `e` on unchanged and
 // returns what `next` answered; its own work runs after, unawaited, and any failure turns the
 // drawing off instead of reaching Claude Code.
@@ -8,7 +8,6 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { SwitchyardChatTarget, SwitchyardLive, SwitchyardMerge, SwitchyardTuiFrame } from '../types'
 import {
   HEARTBEAT_MS,
-  ago,
   createWriter,
   headline,
   initState,
@@ -19,10 +18,29 @@ import {
   summarize,
 } from './live.mjs'
 import type { LiveEvent } from './live.mjs'
+import { drawBand, drawPane } from './harness-ui'
+import {
+  LESSON_PROMPT,
+  addTool,
+  digest,
+  feedText,
+  fromJsonl,
+  heuristicLessons,
+  isRedirect,
+  isTrivial,
+  mergeLessons,
+  mergeStore,
+  newTurn,
+  parseLessons,
+  pointOf,
+  toJsonl,
+  todosFrom,
+  trendOf,
+} from './learn.mjs'
+import type { Goal, Harness, Lesson, TrendPoint, TurnSignals } from './learn.mjs'
 
 const PANE = 'switchyard'
 const BG = '#000000'
-const ORANGE = 'claude' // the theme's own Claude orange (#D77757 in the default themes)
 const live = atom({ plugin: 'switchyard', key: 'live' } as const, null, { shape: 'live-1' })
 const merges = atom({ plugin: 'switchyard', key: 'merges' } as const, [])
 const tick = atom({ plugin: 'switchyard', key: 'tick' } as const, 0)
@@ -37,9 +55,15 @@ const attachments = atom({ plugin: 'switchyard', key: 'attachments' } as const, 
 // the box's text while it starts with `/` (for the typeahead), and the text a new box starts with after a completion
 const chatText = atom({ plugin: 'switchyard', key: 'chatText' } as const, '')
 const chatValue = atom({ plugin: 'switchyard', key: 'chatValue' } as const, '')
+// an image newly copied while the full TUI is open: offered for one press, never attached unasked
+const clipOffer = atom({ plugin: 'switchyard', key: 'clipOffer' } as const, false)
+// the panel below the prompt: null until /switchyard:panel, then on or off (S.panel holds the userConfig default)
+const panelOn = atom({ plugin: 'switchyard', key: 'panel' } as const, null)
+// the learning harness as the pane draws it: goal, lessons, trend, mode
+const harness = atom({ plugin: 'switchyard', key: 'harness' } as const, { goal: null, lessons: [], trend: null, mode: 'manual' } as Harness)
 
 type Eng = EngineInterface
-type Options = { openOnStart?: boolean; liveFile?: boolean; watchOnStart?: boolean; hideStatusLine?: boolean }
+type Options = { openOnStart?: boolean; liveFile?: boolean; watchOnStart?: boolean; panel?: boolean; lessonsMode?: string }
 type Data = { s: SwitchyardLive; ready: SwitchyardMerge[]; now: number }
 
 // Module state: rebuilt from `$.state` at session.start after a reload.
@@ -50,7 +74,9 @@ const S = {
   liveFile: true,
   openOnStart: false,
   watchOnStart: false,
-  hideStatusLine: true,
+  panel: true,
+  lessonsWaiting: 0,
+  goal: null as Goal | null,
   sessionId: '',
   tuiFull: false,
   os: '' as '' | 'mac' | 'linux' | 'windows',
@@ -59,6 +85,14 @@ const S = {
   cacheDir: '',
   cmds: [] as { name: string; description: string }[],
   tui: null as Awaited<ReturnType<Eng['process']['open']>>['token'] | null,
+  // learning harness: the store, the turn being watched, trend points (lessonsWaiting and goal are above)
+  lessons: [] as Lesson[],
+  lessonsMode: 'manual' as Harness['mode'],
+  lessonsFile: '',
+  lessonsLoad: null as Promise<void> | null,
+  points: [] as TrendPoint[],
+  sig: null as TurnSignals | null,
+  contextFed: false, // prompt.context has sent the kept lessons to this conversation
 }
 
 // Any failure of ours: draw nothing from then on, never throw into the engine.
@@ -157,6 +191,7 @@ async function startSession($: Eng, cwd: string, isInteractive: boolean) {
   S.state = (await read($, live)) ?? initState()
   S.sessionId = await $.session.id()
   S.cacheDir = (await $.env.get('XDG_CACHE_HOME')) || `${(await $.env.get('HOME')) || ''}/.cache`
+  S.lessonsLoad = loadLessons($, cwd, S.state.sessionId === S.sessionId).catch(() => {})
   S.state = reduce(S.state, { t: 'session', sessionId: S.sessionId, cwd })
   await update($, live, () => S.state)
   if (S.liveFile) await startLiveFile($)
@@ -285,6 +320,8 @@ async function deliverChat($: Eng, target: SwitchyardChatTarget, raw: string, is
     const [name = '', args = ''] = [cmd[1], cmd[2]?.trim()]
     // Claude Code never hands a plugin's own $.command.run back to that plugin's hooks, so its own commands run here
     if (name === 'switchyard:watch') return void (args === 'close' ? await stopTui($) : await openTui($, args !== 'dock'))
+    if (name === 'switchyard:panel') return void (await setPanel($, args))
+    if (name === 'switchyard:learn') return void noteTui($, await setLessonsMode($, args), false)
     if (name === 'switchyard:pane') return void (args === 'close' ? await $.ui.close({ id: PANE }) : await $.ui.open({ id: PANE, title: 'switchyard pane', backgroundColor: BG }))
     // the full TUI hides the transcript, so an error or a command's printed line shows as a toast
     const out = await $.command.run({ command: name, args }).catch((e: unknown) => {
@@ -308,13 +345,57 @@ async function deliverChat($: Eng, target: SwitchyardChatTarget, raw: string, is
     await $.fs.write(file, old + JSON.stringify({ to: target.agentId || 'main', text, ts: Date.now() }) + '\n')
     return
   }
+  // Claude Code attaches an @file's content to a typed prompt but not to a plugin's, and a plugin's own prompt
+  // reaches none of its own hooks: the content goes after the text in marked blocks, which the TUI's trace hides
+  const files = await fileMentions($, text)
+  const full = files.length ? `${text}\n\n${files.join('\n\n')}` : text
   if (target?.agentId) {
-    await $.session.send({ to: { agentId: target.agentId }, text })
+    await $.session.send({ to: { agentId: target.agentId }, text: full })
     dispatch($, { t: 'note', text: `sent to agent: ${target.title}` })
     return
   }
   // wait: false joins a running turn, as a prompt typed mid-turn does, instead of waiting for idle and being lost
-  await $.prompt.submit(isPerson ? { text, asUser: true, wait: false } : { text: `Message from the switchyard TUI: ${text}`, wait: false })
+  // a plugin's own prompt reaches none of its own hooks: the harness hears the box's message here, and kept
+  // lessons not yet sent ride along in a marked block (the TUI's trace hides it, as it hides an @file's content)
+  const feed = S.isBroken ? '' : harnessSubmit($, text, S.state.turn.running)
+  if (!S.isBroken) quiet(() => publishHarness($))
+  const lessons = feed ? `\n\n<switchyard-lessons>\n${feed}\n</switchyard-lessons>` : ''
+  await $.prompt.submit(isPerson ? { text: full + lessons, asUser: true, wait: false } : { text: `Message from the switchyard TUI: ${full}`, wait: false })
+}
+
+// What Claude Code attaches for each `@path` of a typed prompt, which a plugin's prompt never gets: a file read
+// by the Read tool itself (so the person's deny rules bind as they do for a mention, and the text is in Read's
+// numbered form; `#L10-20` reads those lines), a folder as its listing. Relative to the session's folder,
+// absolute or ~/; agents' @names and paths that aren't there stay plain text.
+async function fileMentions($: Eng, text: string): Promise<string[]> {
+  const cwd = await $.session.cwd()
+  const home = (await $.process.hookEnv().catch(() => ({} as Record<string, string>))).HOME ?? ''
+  const out: string[] = []
+  for (const m of text.matchAll(/(?:^|\s)@((?:~\/|\/|\.{1,2}\/)?[\w.\-\/]*[\w\/])(?:#L(\d+)(?:-(\d+))?)?/g)) {
+    const rel = m[1] ?? ''
+    const p = (rel.startsWith('/') ? rel : rel.startsWith('~/') ? `${home}/${rel.slice(2)}` : `${cwd}/${rel}`).replace(/\/+$/, '')
+    const from = m[2] ? Number(m[2]) : undefined
+    const to = m[3] ? Number(m[3]) : from
+    try {
+      const st = await $.fs.stat(p)
+      if (st.kind === 'dir') {
+        const names = (await $.fs.list(p)).map(x => (x.kind === 'dir' ? `${x.name}/` : x.name)).sort()
+        out.push(`<switchyard-file path="${p}/">\nListing of ${p}/:\n${names.map(n => `- ${n}`).join('\n')}\n</switchyard-file>`)
+        continue
+      }
+      if (st.kind !== 'file') continue
+      const input = { file_path: p, ...(from !== undefined && { offset: from, limit: Math.max(1, (to ?? from) - from + 1) }) }
+      if ((await $.tool.check({ tool: 'Read', input })).decision === 'deny') continue // a deny rule: Claude Code attaches nothing either
+      const r = await $.tool.call({ tool: 'Read', ...input })
+      if ('deny' in r && r.deny) continue
+      if (r.isError || !r.text) continue
+      out.push(`<switchyard-file path="${p}${m[2] ? `#L${m[2]}${m[3] ? `-${m[3]}` : ''}` : ''}">\n${r.text}\n</switchyard-file>`)
+    } catch {
+      // not there: an agent's name or plain text
+    }
+    if (out.length >= 10) break
+  }
+  return out
 }
 
 // A file clicked in the TUI opens in the person's editor: VS Code-style editors jump to the line, anything
@@ -364,7 +445,8 @@ async function pasteImage($: Eng, isQuiet = false) {
 }
 
 // Claude Code hands no paste event to a plugin, so Cmd+V of an image cannot reach the chat box. Instead, while the
-// full-screen TUI is open, an image newly copied to the clipboard is attached (a chip with ✕), as a paste would.
+// full-screen TUI is open, an image newly copied to the clipboard is offered as a button: copying text from a
+// browser, Slack or Finder can put a picture on the clipboard too, and that must never ride along unasked.
 async function clipboardSignature($: Eng) {
   if (!S.os) {
     const u = await $.process.run(['uname'], { timeoutMs: 3000 }).catch(() => null)
@@ -387,7 +469,7 @@ async function watchClipboard($: Eng) {
     const first = S.clipSig === null
     if (sig !== S.clipSig) {
       S.clipSig = sig
-      if (!first && hasImage) await pasteImage($, true) // what was already on the clipboard at open is not attached
+      await update($, clipOffer, () => !first && hasImage) // what was already on the clipboard at open is not offered
     }
   } finally {
     S.clipBusy = false
@@ -450,6 +532,92 @@ async function drainInbox($: Eng) {
   }
 }
 
+// args 'on', 'off', or anything else toggles; returns the new state
+async function setPanel($: Eng, args: string) {
+  const a = args.trim()
+  const v = a === 'on' ? true : a === 'off' ? false : !((await read($, panelOn)) ?? S.panel)
+  await update($, panelOn, () => v)
+  return v
+}
+
+// ---------- learning harness: lessons from each main turn, kept ones fed back to Claude ----------
+// The store is one JSONL file per project, outside the repo so nothing gets committed by accident.
+async function loadLessons($: Eng, cwd: string, isSameSession: boolean) {
+  S.lessonsFile = `${S.cacheDir}/switchyard/lessons/${cwd.replace(/[^a-zA-Z0-9]/g, '-')}.jsonl`
+  S.lessons = (await $.fs.exists(S.lessonsFile)) ? fromJsonl(await $.fs.read(S.lessonsFile)) : []
+  // after a reload the goal and mode survive in the atom; a new session starts without a goal
+  const prev = await read($, harness)
+  if (isSameSession) [S.goal, S.lessonsMode] = [prev.goal, prev.mode]
+  S.contextFed = isSameSession
+  await publishHarness($)
+}
+
+async function publishHarness($: Eng) {
+  S.lessonsWaiting = S.lessons.filter(l => l.status === 'pending').length
+  await update($, harness, () => ({ goal: S.goal, lessons: S.lessons, trend: trendOf(S.points), mode: S.lessonsMode }))
+}
+
+async function saveLessons($: Eng) {
+  // shortcut: read-merge-write, not locked; two sessions saving in the same instant can still lose one change
+  if (S.lessonsFile && (await $.fs.exists(S.lessonsFile))) S.lessons = mergeStore(S.lessons, fromJsonl(await $.fs.read(S.lessonsFile)))
+  await publishHarness($)
+  if (S.lessonsFile) await $.fs.write(S.lessonsFile, toJsonl(S.lessons))
+}
+
+async function setLesson($: Eng, id: string, status: Lesson['status']) {
+  S.lessons = S.lessons.map(l => (l.id === id ? { ...l, status } : l))
+  await saveLessons($)
+}
+
+async function setLessonsMode($: Eng, arg: string) {
+  const a = arg.trim()
+  S.lessonsMode = a === 'auto' || a === 'manual' ? a : S.lessonsMode === 'auto' ? 'manual' : 'auto'
+  await publishHarness($)
+  return S.lessonsMode === 'auto' ? 'switchyard lessons: auto (new lessons are kept at once).' : 'switchyard lessons: manual (new lessons wait in the pane for keep or drop).'
+}
+
+// A main prompt starts a turn (one typed into a running turn joins it); kept lessons not yet sent go with it.
+function harnessSubmit($: Eng, raw: string, isMidTurn: boolean) {
+  const text = raw.replace(/<switchyard-file[\s\S]*?<\/switchyard-file>/g, '').trim()
+  if (isMidTurn && S.sig) S.sig = { ...S.sig, redirect: S.sig.redirect || isRedirect(text) }
+  else S.sig = newTurn(text)
+  if (!S.goal && text) S.goal = { text: text.split('\n')[0] ?? text, source: 'first-prompt', todos: [] }
+  // the conversation's first prompt gets them all from prompt.context, which runs after this
+  const fresh = S.contextFed ? S.lessons.filter(l => l.status === 'kept' && !l.fedAt) : []
+  const feed = feedText(fresh)
+  const now = Date.now()
+  if (feed) S.lessons = S.lessons.map(l => (fresh.includes(l) ? { ...l, fedAt: now } : l))
+  quiet(() => saveLessons($))
+  return feed
+}
+
+async function harnessTool($: Eng, tool: string, input: unknown, isError: boolean) {
+  if (S.sig) S.sig = addTool(S.sig, { tool, summary: summarize(tool, input), isError })
+  if (S.goal && (tool === 'TodoWrite' || tool === 'TaskCreate' || tool === 'TaskUpdate')) {
+    S.goal = { ...S.goal, todos: todosFrom(tool, input, S.goal.todos) }
+    await publishHarness($)
+  }
+}
+
+// After a main turn: the small fast model reads a digest of it; no answer or no lessons falls back to the signals.
+async function learnTurn($: Eng, sig: TurnSignals) {
+  S.points = [...S.points, pointOf(sig)].slice(-50)
+  if (!isTrivial(sig)) {
+    const meta = { sessionId: S.sessionId, now: Date.now() }
+    let found: Lesson[] = []
+    try {
+      const r = await $.model.complete({ model: 'haiku', prompt: `${LESSON_PROMPT}\n\n${digest(sig)}`, timeoutMs: 60000 })
+      if (r.isAnswered) found = parseLessons(r.text, meta)
+    } catch {
+      // no model (offline, cloud session, allowlist): the heuristic lessons below
+    }
+    if (!found.length) found = heuristicLessons(sig, meta)
+    if (S.lessonsMode === 'auto') found = found.map(l => ({ ...l, status: 'kept' as const }))
+    S.lessons = mergeLessons(S.lessons, found)
+  }
+  await saveLessons($)
+}
+
 async function rows($: Eng): Promise<Data | null> {
   if (await read($, broken)) return null
   await read($, tick)
@@ -458,72 +626,37 @@ async function rows($: Eng): Promise<Data | null> {
   return { s, ready: await read($, merges), now: Date.now() }
 }
 
-function draw($: Eng, e: Parameters<Eng['ui']['resolve']>[0], d: Data, maxRows: number, columns: number) {
-  const { Box, Text } = $.ui.resolve(e)
-  const { s, ready, now } = d
-  const hl = headline(s, now)
-  const barW = 10
-  const fill = hl.pct == null ? 0 : Math.round((hl.pct / 100) * barW)
-  const ctxColor = hl.pct == null ? ORANGE : hl.pct >= 85 ? 'error' : hl.pct >= 65 ? 'warning' : ORANGE
-  const cut = (t: string, n = columns - 2) => (t.length > n ? t.slice(0, Math.max(1, n - 1)) + '…' : t)
-  const out = []
-  out.push(
-    <Text>
-      <Text color={ORANGE} bold>✻ {hl.model}</Text>
-      <Text dimColor> · ctx </Text>
-      <Text color={ctxColor}>{'█'.repeat(fill)}</Text>
-      <Text dimColor>{'░'.repeat(barW - fill)} {hl.pct == null ? '—' : hl.pct + '%'}</Text>
-      {s.context.compactions > 0 && <Text dimColor> ⟳{s.context.compactions}</Text>}
-      {hl.usd && <Text dimColor> · </Text>}
-      {hl.usd && <Text color={ORANGE}>{hl.usd}</Text>}
-      {hl.limits.map(l => (
-        <Text>
-          <Text dimColor> · {l.label} </Text>
-          <Text color={l.pct >= 90 ? 'error' : l.pct >= 70 ? 'warning' : 'text'}>{l.pct}%</Text>
-          {l.resets && <Text dimColor> ↻{l.resets}</Text>}
-        </Text>
-      ))}
-    </Text>,
-  )
-  const c = Object.fromEntries(hl.counts)
-  out.push(
-    <Text>
-      <Text dimColor>agents </Text>
-      <Text color={ORANGE}>{c.running} running</Text>
-      <Text dimColor> · </Text>
-      <Text color="warning">{c.waiting} waiting</Text>
-      <Text dimColor> · </Text>
-      <Text color="success">{c.done} done</Text>
-      <Text dimColor> · </Text>
-      <Text color="error">{c.failed} failed</Text>
-      {s.turn.running && <Text dimColor> · turn {ago(now - (s.turn.startedAt ?? now))}, {s.turn.edits} edits</Text>}
-    </Text>,
-  )
-  const needs = [
-    ...s.pending.map(p => (
-      <Text color="warning">{cut(`◆ ${p.tool}  ${p.summary}  waiting ${ago(now - p.since)}${p.agentId ? '  (agent)' : ''}`)}</Text>
-    )),
-    ...s.agents.filter(a => a.status === 'failed').map(a => <Text color="error">{cut(`✗ ${a.desc}  failed`)}</Text>),
-    ...ready.map(m => <Text color="success">{cut(`⎇ ${m.branch}  ready to merge (${m.ahead} ahead)`)}</Text>),
-  ]
-  const room = Math.max(0, maxRows - out.length)
-  if (needs.length > room && room > 0) out.push(...needs.slice(0, room - 1), <Text dimColor>+{needs.length - room + 1} more</Text>)
-  else out.push(...needs.slice(0, room))
-  return { Box, Text, out }
-}
-
 export const register: Register = (on, options) => {
   const opts = (options ?? {}) as Options
   S.liveFile = opts.liveFile !== false
   S.openOnStart = opts.openOnStart === true
   S.watchOnStart = opts.watchOnStart === true
-  S.hideStatusLine = opts.hideStatusLine !== false
+  S.panel = opts.panel !== false
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
     safe($, () => startSession($, e.cwd, e.isInteractive))
     return r
   })
+
+  S.lessonsMode = opts.lessonsMode === 'auto' ? 'auto' : 'manual'
+
+  // ---------- learning harness ----------
+  on('command.run', { command: 'switchyard:learn' }, async ($, e) => ({ text: await setLessonsMode($, e.args) }))
+    .catch(($, e, next) => next(e)) // our fault: the command file tells the model the hooks are not loaded
+
+  // a new conversation in this project starts with the kept lessons
+  on('prompt.context', async ($, e, next) => {
+    const r = await next(e)
+    await S.lessonsLoad
+    const text = feedText(S.lessons, 30)
+    const now = Date.now()
+    S.contextFed = true
+    // shortcut: past 30 kept lessons the oldest are marked sent though cut; rank them if stores grow that big
+    S.lessons = S.lessons.map(l => (l.status === 'kept' && !l.fedAt ? { ...l, fedAt: now } : l))
+    quiet(() => saveLessons($))
+    return text ? { ...r, blocks: [...r.blocks, { name: 'switchyard-lessons', text }] } : r
+  }).catch(($, e, next) => next(e)) // a fault of ours passes the event on as if we were not here
 
   on('command.run', { command: 'switchyard:pane' }, async ($, e) => {
     if (e.args.trim() === 'close') {
@@ -566,6 +699,9 @@ export const register: Register = (on, options) => {
     if (!('agentId' in e && e.agentId)) {
       dispatch($, { t: 'turn.end', reason: e.reason })
       quiet(() => refreshUsage($))
+      const sig = S.sig && { ...S.sig, answer: e.answer ?? '' }
+      S.sig = null
+      if (sig && !S.isBroken) quiet(() => learnTurn($, sig)) // not awaited: the model call never holds the turn up
     }
     return r
   })
@@ -591,12 +727,15 @@ export const register: Register = (on, options) => {
   on('tool.call', async ($, e, next) => {
     const r = await next(e)
     dispatch($, { t: 'tool.end', id: e.tool_use_id, tool: e.tool, isError: !!r.isError || 'deny' in r, agentId: e.agentId })
+    if (!e.agentId && !S.isBroken) quiet(() => harnessTool($, e.tool, e, !!r.isError || 'deny' in r))
     return r
   }).catch(($, e, next) => next(e)) // a fault of ours passes the event on as if we were not here
 
   on('agent.spawn', async ($, e, next) => {
     dispatch($, { t: 'spawn', toolUseId: e.tool_use_id, desc: e.description, type: e.subagentType })
-    const r = await next(e)
+    // a subagent starts with the kept lessons
+    const feed = S.isBroken ? '' : feedText(S.lessons)
+    const r = await next(feed ? { ...e, prompt: `${feed}\n\n${e.prompt}` } : e)
     dispatch($, { t: 'spawned', toolUseId: e.tool_use_id, agentId: r.agentId ?? r.teammateId, reason: r.deny })
     return r
   }).catch(($, e, next) => next(e)) // a fault of ours passes the event on as if we were not here
@@ -622,11 +761,24 @@ export const register: Register = (on, options) => {
     return r
   })
 
-  // The status line (claude-hud or any other) is hidden while switchyard is loaded: the band shows the same.
+  on('command.run', { command: 'switchyard:panel' }, async ($, e) => {
+    return { text: `switchyard panel ${(await setPanel($, e.args)) ? 'on' : 'off'}.` }
+  }).catch(($, e, next) => next(e)) // our fault: the command file tells the model the panel is not loaded
+
+  // The panel takes the status line's slot under the prompt; off, or no row to spare, the person's own status line shows.
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
-    if (!S.hideStatusLine || (await read($, broken))) return next(e)
-    const { Box } = $.ui.resolve(e)
-    return <Box />
+    try {
+      if (e.props.maxRows < 1 || !((await read($, panelOn)) ?? S.panel)) return next(e)
+      const d = await rows($)
+      if (!d) return next(e)
+      const el = $.ui.resolve(e)
+      const hl = headline(d.s, d.now)
+      const band = drawBand(el, { headline: hl, goal: S.goal, waiting: S.lessonsWaiting, counts: hl.counts, columns: e.props.columns })
+      return e.props.maxRows < 2 ? <el.Box height={1} overflow="hidden" flexDirection="column">{band}</el.Box> : band
+    } catch {
+      fail($)
+      return next(e)
+    }
   })
 
   // While the full TUI is open, no rows above the prompt: only the TUI shows.
@@ -654,7 +806,11 @@ export const register: Register = (on, options) => {
     } catch {
       m = null
     }
-    if (!m) return next(e)
+    if (!m) {
+      // a main prompt (not a command): watch its turn, and send the kept lessons it has not had yet
+      const feed = e.command || e.isMeta || S.isBroken ? '' : harnessSubmit($, e.text, !!e.turnId)
+      return next(feed ? { ...e, context: [...(e.context ?? []), feed] } : e)
+    }
     const note = `\n\n[switchyard: the message above was delivered to agent "${m.agent.description}" (${m.agent.id}). Add it to your task list (TaskCreate, or TodoWrite if that is what you have), subject "${m.agent.description}: ${m.text.slice(0, 60).replace(/"/g, "'")}", so it is tracked. Do not send it again.]`
     return next({ ...e, text: e.text + note })
   }).catch(($, e, next) => next(e))
@@ -682,6 +838,7 @@ export const register: Register = (on, options) => {
     const nonce = await read($, chatNonce)
     const boxRows = await read($, chatRows)
     const files = await read($, attachments)
+    const offer = await read($, clipOffer)
     const who = sel?.agentId ? `agent "${sel.title.slice(0, 40)}"` : 'the main chat'
     // the slash typeahead, as in Claude Code's prompt: matches below the box while the name is typed (Down walks
     // into them), the command in blue once known; nothing is drawn above the box, so its focus never moves
@@ -744,7 +901,11 @@ export const register: Register = (on, options) => {
           </Text>
         ) : null}
         <Box flexDirection="row" gap={2}>
-          <Button key="paste-image" label="Paste image" onPress={() => void pasteImage($).catch(() => {})} />
+          {offer ? (
+            <Button key="attach-clip" label="📎 attach copied image" onPress={() => void update($, clipOffer, () => false).then(() => pasteImage($)).catch(() => {})} />
+          ) : (
+            <Button key="paste-image" label="Paste image" onPress={() => void pasteImage($).catch(() => {})} />
+          )}
           {files.map(f => (
             <Button key={`drop-${f}`} plain label={`▪ ${f.split('/').pop()} ✕`} onPress={() => void update($, attachments, list => list.filter(x => x !== f)).catch(() => {})} />
           ))}
@@ -753,50 +914,22 @@ export const register: Register = (on, options) => {
     )
   })
 
-  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    try {
-      const d = await rows($)
-      if (!d) return next(e)
-      const max = Math.min(6, e.props.isCollapsed ? 1 : e.props.maxRows)
-      const { Box, out } = draw($, e, d, max, e.props.bodyColumns)
-      return (
-        <Box flexDirection="column" backgroundColor={BG}>
-          {out.slice(0, max)}
-        </Box>
-      )
-    } catch {
-      fail($)
-      return next(e)
-    }
-  })
-
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     try {
-      const d = await rows($)
-      if (!d) return next(e)
-      const { Box, Text, out } = draw($, e, d, 40, e.props.bodyColumns)
-      const w = e.props.bodyColumns
-      const icon = { running: '✻', waiting: '◷', done: '✓', failed: '✗' } as const
-      const color = { running: ORANGE, waiting: 'warning', done: 'success', failed: 'error' } as const
-      const k = (n: number) => (n >= 1000 ? (n / 1000).toFixed(n >= 1e5 ? 0 : 1) + 'k' : String(n))
+      if (await read($, broken)) return next(e)
+      const el = $.ui.resolve(e)
+      const { Box } = el
+      const quietly = (p: Promise<unknown>) => void p.catch(() => {})
       return (
         <Box flexDirection="column" backgroundColor={BG}>
-          {out}
-          <Text> </Text>
-          <Text color={ORANGE} bold>agents</Text>
-          {d.s.agents.length === 0 && <Text dimColor>none this session</Text>}
-          {d.s.agents.slice(-12).map(a => (
-            <Text>
-              <Text color={color[a.status]}>{icon[a.status]} </Text>
-              <Text>{a.desc.slice(0, Math.max(8, w - 24))}</Text>
-              <Text dimColor> {k(a.ctx)} · {ago((a.endedAt ?? d.now) - a.startedAt)}</Text>
-            </Text>
-          ))}
-          <Text> </Text>
-          <Text color={ORANGE} bold>log</Text>
-          {d.s.recent.slice(-8).map(l => (
-            <Text dimColor>{l.slice(0, w - 1)}</Text>
-          ))}
+          {drawPane(el, await read($, harness), {
+            columns: e.props.bodyColumns,
+            rows: e.props.scroll?.bodyRows ?? e.viewport?.rows ?? 30,
+            now: Date.now(),
+            onKeep: id => quietly(setLesson($, id, 'kept')),
+            onDrop: id => quietly(setLesson($, id, 'dropped')),
+            onMode: () => quietly(setLessonsMode($, '')),
+          })}
         </Box>
       )
     } catch {

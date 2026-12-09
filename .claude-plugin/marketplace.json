@@ -9,7 +9,7 @@
       "name": "switchyard",
       "source": "./",
       "description": "Mission control for Claude Code fan-out: in-session pane, status line HUD and an interactive TUI.",
-      "version": "0.6.0"
+      "version": "0.7.0"
     }
   ]
 }

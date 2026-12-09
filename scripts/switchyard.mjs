@@ -212,8 +212,8 @@ function ingest(T, e) {
     if (e.isCompactSummary) return;
     // a message sent to a running or finished agent (SendMessage, @agent, the TUI chat box) arrives hidden, from the coordinator
     if (e.isMeta && e.origin?.kind === 'coordinator' && typeof m.content === 'string') {
-      const text = m.content.replace(/^The coordinator sent a message while you were working:\s*/, '').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/\s*Address this before completing your current task\.\s*$/, '').trim();
-      if (text) T.steps.push({ role: 'user', text: clean(text), ts, via: 'message' });
+      const text = m.content.replace(/^The coordinator sent a message while you were working:\s*/, '').replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').replace(/\s*Address this before completing your current task\.\s*$/, '');
+      if (shownMessage(text)) T.steps.push({ role: 'user', text: clean(shownMessage(text)), ts, via: 'message' });
       return;
     }
     if (e.isMeta) return;
@@ -241,8 +241,16 @@ function ingest(T, e) {
     }
   }
 }
+// What the person typed in the chat box, as Claude Code's prompt shows it: an @file's attached content hidden, a
+// pasted image as [Image #n]
+function shownMessage(raw) {
+  let n = 0;
+  return raw.replace(/\s*<switchyard-file path="[^"]*">[\s\S]*?<\/switchyard-file>/g, '').replace(/\s*<switchyard-lessons>[\s\S]*?<\/switchyard-lessons>/g, '')
+    .replace(/\n*\[Attached image: [^\]\n]+\]/g, () => ` [Image #${++n}]`).trim();
+}
 function userText(T, raw, ts) {
-  let s = String(raw).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim();
+  // an @file's content the chat box attached (as Claude Code attaches it to a typed prompt) is not the person's words
+  let s = shownMessage(String(raw).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, ''));
   if (!s) return;
   if (s.includes('<task-notification>')) return onNote(T, s, ts);
   const cmd = s.match(/<command-name>([^<]*)<\/command-name>/);

@@ -1,6 +1,6 @@
 {
   "name": "switchyard",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Switchyard: mission control for Claude Code fan-out: an in-session pane, a status line HUD and an interactive TUI for sessions, subagents, worktrees, chat traces, Haiku summaries, diffs and merges.",
   "author": {
     "name": "you"
@@ -25,11 +25,17 @@
       "description": "Open the full switchyard TUI when a session starts or is resumed (claude --resume). It opens docked beside the chat; click it or run /switchyard:watch for the whole window.",
       "default": false
     },
-    "hideStatusLine": {
+    "panel": {
       "type": "boolean",
-      "title": "Hide the status line",
-      "description": "Hide the status line under the prompt (claude-hud or any other) while switchyard is loaded; the band above the prompt shows the same.",
+      "title": "Show the panel below the prompt",
+      "description": "Draw the switchyard panel (model, context, cost, rate limits; goal, lessons and agents) in the status line slot under the prompt. /switchyard:panel toggles it.",
       "default": true
+    },
+    "lessonsMode": {
+      "type": "string",
+      "title": "Lessons mode",
+      "description": "manual: new lessons wait in the pane for keep or drop; auto: kept at once.",
+      "default": "manual"
     }
   }
 }

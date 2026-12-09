@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.0 (2026-12-10)
+
+### Added
+- Learning pane: after each main turn a small model (or, without one, the turn's signals) notes what worked, what failed, your redirects, decisions and what's open. Manual mode waits for keep or drop; `/switchyard:learn auto` keeps them at once. Kept lessons reach Claude in full: context on the next message, prepended to a new subagent's prompt, and a `switchyard-lessons` block at a new session's start. Stored per project in `~/.cache/switchyard/lessons/`. The pane also shows the session's goal with todo progress and a trend.
+- Panel below the prompt, in the status line's place (`panel`, default on): model, context, cost, limits, goal, lessons waiting, agents. `/switchyard:panel [on|off]`. The band above the prompt is gone.
+- Chat box parity with Claude Code's prompt: `@file`, `@file#L10-20` and `@folder/` attach the file (read through the Read tool, so deny rules hold) or the listing; the trace shows your message as typed, images as `[Image #n]`. An image alone sends.
+
+### Changed
+- A newly copied image is offered (**📎 attach copied image**) instead of attached unasked: copying from a browser, Slack or Finder can carry a picture.
+- `hideStatusLine` is replaced by `panel`.
+
 ## 0.6.0 (2026-12-09)
 
 ### Added

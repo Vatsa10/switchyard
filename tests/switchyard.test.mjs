@@ -501,3 +501,15 @@ test("in VS Code's terminal, file links are file:// so Cmd+click opens them in t
   assert.equal(url(env), 'file:///r/x.js');
   assert.equal(url({ ...env, SWITCHYARD_EDITOR: 'code' }), 'vscode://file/r/x.js');
 });
+
+test("an @file's content the chat box attached is hidden from the person's message in the trace", () => {
+  const T = sy.newT('/t.jsonl', 'main');
+  sy.ingest(T, { type: 'user', timestamp: '2026-12-10T00:00:00Z', message: { role: 'user', content: 'what is in @notes.txt?\n\n<switchyard-file path="/r/notes.txt">\nhello\n</switchyard-file>\n\n<switchyard-lessons>\n- [worked] x\n</switchyard-lessons>' } });
+  assert.equal(T.steps.at(-1).text, 'what is in @notes.txt?');
+});
+
+test('a pasted image shows as [Image #n] in the trace, as in Claude Code', () => {
+  const T = sy.newT('/t.jsonl', 'main');
+  sy.ingest(T, { type: 'user', timestamp: '2026-12-10T00:00:00Z', message: { role: 'user', content: 'what colors?\n\n[Attached image: /s/a.png]\n[Attached image: /s/b.png]' } });
+  assert.equal(T.steps.at(-1).text, 'what colors? [Image #1] [Image #2]');
+});
