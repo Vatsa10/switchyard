@@ -2,9 +2,11 @@
 
 Mission control for Claude Code when you run 10-50 subagents across many git worktrees.
 
-![switchyard TUI: a session fanning out to background subagents in worktrees, with permission checks waiting, a failed agent, a timeline and a worktree ready to merge](docs/switchyard.gif)
+**[▶ Try the TUI in your browser](https://vatsa10.github.io/switchyard/)**: click sessions and subagents to open their chat, switch tabs, use the keys.
 
-*Recorded from the real TUI on a fictional repo; `node docs/demo/make-demo.mjs` rebuilds it.*
+[![switchyard TUI: a session fanning out to background subagents in worktrees, with permission checks waiting, a failed agent, a timeline and a worktree ready to merge](docs/switchyard.gif)](https://vatsa10.github.io/switchyard/)
+
+*Recorded from the real TUI on a fictional repo; `node docs/demo/make-demo.mjs` rebuilds the GIF and the browser page (`docs/index.html`).*
 
 Three parts:
 - **Pane** (`hooks/`, a Claude Code mod): a band above the prompt and a pane beside the transcript for the session you are in: context, cost, rate limits, agents, and what needs you. It also keeps a live file the TUI reads.

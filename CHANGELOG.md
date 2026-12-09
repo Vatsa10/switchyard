@@ -9,6 +9,7 @@
 - `hideStatusLine` option (default on): the status line under the prompt is hidden while switchyard is loaded. While the full TUI is open, nothing is drawn above the prompt.
 - `scripts/switchyard.mjs --serve`: keys and size in, styled frames out, as JSON lines.
 - README screenshot (`docs/switchyard.gif`), recorded from the real TUI on a fictional repo by `docs/demo/make-demo.mjs`.
+- `docs/index.html`: the TUI playable in a browser (click rows and tabs, arrow keys, `1`–`6`), recorded from the real TUI; served by GitHub Pages.
 
 ## 0.5.0 (2026-12-09)
 
