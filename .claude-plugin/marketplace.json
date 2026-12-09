@@ -1,12 +1,15 @@
 {
   "name": "switchyard-dev",
-  "owner": { "name": "switchyard" },
+  "owner": {
+    "name": "switchyard"
+  },
   "description": "Local development marketplace for the switchyard plugin.",
   "plugins": [
     {
       "name": "switchyard",
       "source": "./",
-      "description": "Mission control for Claude Code fan-out: status line HUD plus an interactive TUI."
+      "description": "Mission control for Claude Code fan-out: in-session pane, status line HUD and an interactive TUI.",
+      "version": "0.5.0"
     }
   ]
 }

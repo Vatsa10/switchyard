@@ -1,6 +1,6 @@
 {
   "name": "switchyard",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Switchyard: mission control for Claude Code fan-out: an in-session pane, a status line HUD and an interactive TUI for sessions, subagents, worktrees, chat traces, Haiku summaries, diffs and merges.",
   "author": { "name": "you" },
   "types": "./types/index.d.ts",

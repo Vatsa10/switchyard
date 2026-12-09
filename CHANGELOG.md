@@ -1,0 +1,21 @@
+# Changelog
+
+## 0.5.0 (2026-12-09)
+
+### Added
+- In-session pane (Claude Code mod in `hooks/`): a band above the prompt and a docked pane (`/switchyard:pane`, `/switchyard:pane close`) showing model, context, cost, rate limits, agents, and what needs you: permission checks waiting, failed agents, worktrees ready to merge. It only observes and draws nothing if any of its hooks fails.
+- Live file per session at `~/.cache/switchyard/live/<sessionId>.json` (schema v1), written atomically, at most twice a second, masked; old files removed at start. Options `openOnStart` and `liveFile`.
+- TUI reads live files: pending permission checks lead the needs-you bar and show on a session's summary, header shows live cost and rate limits, live agent status beats inferred.
+- `.claude-plugin/marketplace.json` (`switchyard-dev`) so the repo installs as a marketplace.
+
+### Changed
+- Parser matched to real Claude Code 2.1.x transcripts: background-agent notifications are read from queue entries, deduplicated, matched by `tool-use-id`, and nested agents' notifications routed to them; agent files link by `meta.json` `toolUseId`; `toolUseResult.isAsync` marks background launches; session titles come from `custom-title`; compaction summaries are hidden.
+- Background agents with no notification show as `done (inferred)` when quiet for 120s with no tool call waiting and the parent has moved on.
+- Project folders are found by the `cwd` their transcripts record, so subfolder sessions and hashed long folder names are found.
+- TUI redraws only changed lines, parses in a worker thread, and re-reads transcripts on `fs.watch` events.
+- `redact()` moved to `scripts/redact.mjs`, shared by the TUI and the pane.
+- Haiku summaries run with `--no-session-persistence`.
+
+### Fixed
+- Context bar went past 100% for 1M-context sessions.
+- Finished background agents showed as idle; failed ones showed the launch text as their error.
