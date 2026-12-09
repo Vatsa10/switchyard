@@ -7,6 +7,8 @@
 - Panel below the prompt, in the status line's place (`panel`, default on): model, context, cost, limits, goal, lessons waiting, agents. `/switchyard:panel [on|off]`. The band above the prompt is gone.
 - Chat box parity with Claude Code's prompt: `@file`, `@file#L10-20` and `@folder/` attach the file (read through the Read tool, so deny rules hold) or the listing; the trace shows your message as typed, images as `[Image #n]`. An image alone sends.
 
+- The pane says its edge can be dragged to resize it (Claude Code keeps the width, up to 45%).
+
 ### Changed
 - A newly copied image is offered (**📎 attach copied image**) instead of attached unasked: copying from a browser, Slack or Finder can carry a picture.
 - `hideStatusLine` is replaced by `panel`.

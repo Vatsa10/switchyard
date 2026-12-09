@@ -138,8 +138,8 @@ export function drawPane(
           ),
         ),
       )
-    // 2 trailing rows: rule + trend; 1 for the "kept" header
-    const room = Math.max(0, o.rows - out.length - 3)
+    // 3 trailing rows: rule, trend, resize hint; 1 for the "kept" header
+    const room = Math.max(0, o.rows - out.length - 4)
     out.push(
       <Box key="kept">
         <Text color={ORANGE} bold>kept</Text>
@@ -160,7 +160,14 @@ export function drawPane(
     else out.push(...kept.slice(0, room).map(l => lessonRow(el, l, w, null)))
   }
 
-  out.push(<Box key="rule2">{rule}</Box>, <Box key="trend">{trendLine(el, hv.trend, w)}</Box>)
+  out.push(
+    <Box key="rule2">{rule}</Box>,
+    <Box key="trend">{trendLine(el, hv.trend, w)}</Box>,
+    // Claude Code lets the person drag the dock's edge (and keeps the width); nothing says so unless we do
+    <Box key="resize">
+      <Text dimColor>{cut('drag the │ edge to resize', w)}</Text>
+    </Box>,
+  )
   return <Box flexDirection="column">{out}</Box>
 }
 
