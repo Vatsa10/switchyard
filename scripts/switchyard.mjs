@@ -16,6 +16,8 @@ const flag = (k) => argv.includes(k);
 const HOME = os.homedir();
 const PROJ = process.env.SWITCHYARD_PROJECTS || path.join(HOME, '.claude', 'projects');
 const CACHE = path.join(process.env.XDG_CACHE_HOME || path.join(HOME, '.cache'), 'switchyard');
+const LIVE_DIR = path.join(CACHE, 'live'); // written by the in-session pane (hooks/), one file per session
+const LIVE_MAX_AGE = 10 * 60e3;
 const AI = process.env.SWITCHYARD_AI !== '0' && !flag('--no-ai');
 const MODEL = process.env.SWITCHYARD_MODEL || 'claude-haiku-5-5';
 const SINCE_H = +(opt('--since', process.env.SWITCHYARD_SINCE_HOURS || 24));
@@ -177,6 +179,7 @@ function ingest(T, e) {
   if (ts) { T.first ??= ts; T.last = ts; }
   if (e.cwd) T.cwd = e.cwd; // only on message/attachment/system entries, not on metadata rows
   if (e.type === 'custom-title' && e.customTitle) { T.customTitle = e.customTitle; return; }
+  if (e.type === 'cost-state') { if (typeof e.totalCostUSD === 'number') T.costUsd = e.totalCostUSD; return; }
   // background-task notifications are always enqueued; only some are later written as user entries
   if (e.type === 'queue-operation') { if (e.operation === 'enqueue' && typeof e.content === 'string' && e.content.includes('<task-notification>')) onNote(T, e.content, ts); return; }
   if (e.type === 'system' && e.subtype === 'compact_boundary') { T.steps.push({ role: 'note', text: 'context compacted', ts }); return; }
@@ -301,11 +304,25 @@ function discover() {
   sessions.sort((a, b) => b.mtime - a.mtime);
   return scope === 'current' ? sessions.slice(0, 1) : sessions;
 }
+// Live files: sessionId -> state. Skips broken JSON, other schema versions and files not updated for 10 minutes.
+function readLive(dir = LIVE_DIR, now = Date.now()) {
+  const out = new Map();
+  let names; try { names = fs.readdirSync(dir); } catch { return out; }
+  for (const f of names) {
+    if (!f.endsWith('.json')) continue;
+    let d; try { d = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); } catch { continue; }
+    if (!d || d.v !== 1 || typeof d.sessionId !== 'string' || !(now - d.updatedAt <= LIVE_MAX_AGE)) continue;
+    out.set(d.sessionId, d);
+  }
+  return out;
+}
 const norm = (s) => clean(s).replace(/\s+/g, ' ').trim();
 function buildTree() {
   const sessions = discover();
+  const lives = readLive();
   const out = [];
   for (const T of sessions) {
+    T.live = lives.get(T.id) || null;
     const pool = (T.agentFiles || []).map((f) => getT(f, 'agent'));
     pool.forEach(readNew);
     pool.push(...T.side.values());
@@ -319,7 +336,7 @@ function buildTree() {
         const at = pool.find((a) => !used.has(a) && a.toolUseId === c.step.id) ||
           pool.find((a) => !used.has(a) && a.prompt && cp && (norm(a.prompt).startsWith(cp) || cp.startsWith(norm(a.prompt).slice(0, 300))));
         if (at) used.add(at);
-        const n = { key: at ? at.file : PT.file + '#' + c.step.id, T: at || null, kind: 'agent', call: c, title: c.desc, children: [], depth, parent };
+        const n = { key: at ? at.file : PT.file + '#' + c.step.id, T: at || null, kind: 'agent', call: c, title: c.desc, children: [], depth, parent, liveAgent: T.live?.agents?.find((a) => a.toolUseId === c.step.id) };
         parent.children.push(n);
         if (at) attach(n, at, depth + 1);
       }
@@ -358,6 +375,9 @@ function computeStatus(n) {
     } else if (s && s.result == null) st = 'running';
     else if (s) st = 'running';
   }
+  // live status (the pane saw it happen) beats heuristics, never a real notification
+  const la = n.liveAgent;
+  if (la && !c?.note && !c?.step?.isError && !(c?.step?.result != null && !isBgStep(c.step))) { st = { running: 'running', waiting: 'waiting', done: 'done', failed: 'error' }[la.status] || st; n.inferred = false; }
   n.status = st;
   n.start = c?.step.ts || T?.first || null;
   n.end = st === 'done' || st === 'error' || st === 'idle' || st === 'yours' ? (c?.noteTs || c?.step.endTs && !isBgStep(c.step) && c.step.endTs || T?.last || null) : null;
@@ -502,6 +522,7 @@ function summaryLines(n, w) {
   L.push(`${icon(n)} ${bold(Wh(n.title))}  ${progressBar(td)}`);
   L.push(D([n.kind === 'session' ? 'main session' : c?.type || 'agent', stLabel(n), '⎇ ' + wtLabel(n.wt), el, T ? `ctx ${fmtK(T.ctx)}` : '', T?.model || ''].filter(Boolean).join(' · ')));
   const goal = c?.prompt || T?.prompt || (n.kind === 'session' ? T?.steps.find((s) => s.role === 'user')?.text : '') || '';
+  if (n.kind === 'session' && T?.live?.pending.length) section(L, w, 'waiting on you', T.live.pending.map((p) => Y(`◆ ${p.tool}  `) + clean(p.summary) + D(`  waiting ${fmtDur(Date.now() - p.since)}${p.agentId ? ' · agent' : ''}`)), Y);
   section(L, w, 'goal', wrap(goal, w).slice(0, 5).concat(wrap(goal, w).length > 5 ? [D('… (2 trace for full prompt)')] : []));
   if (T) {
     const sm = getSummary(T);
@@ -755,8 +776,10 @@ function timelineLines(w) {
 }
 
 // ---------------- frame ----------------
+const pendingOf = () => nodes.filter((n) => n.kind === 'session' && n.T?.live).flatMap((n) => n.T.live.pending.map((p) => ({ ...p, n })));
 function attentionBar() {
   const items = [];
+  for (const p of pendingOf()) items.push(Y(`◆ ${p.tool} ${clean(p.summary).slice(0, 40)}`) + ' ' + Y(`waiting ${fmtDur(Date.now() - p.since)}`));
   for (const n of nodes) {
     if (n.status === 'error') items.push(R('✗ ' + n.title) + ' ' + D(firstLine(n.call?.noteText || n.call?.step.result || 'failed').slice(0, 40)));
     else if (n.status === 'yours') items.push(B('? ' + n.title.slice(0, 30)) + ' ' + D('waiting for your reply'));
@@ -774,11 +797,16 @@ function frame(W, H) {
   const main = nodes.find((n) => n.kind === 'session');
   const cnt = (s) => nodes.filter((n) => n.kind === 'agent' && n.status === s).length;
   const agents = nodes.filter((n) => n.kind === 'agent').length;
-  const ctxPct = main?.T?.ctx ? Math.min(100, Math.round(main.T.ctx / ctxWindow(main.T) * 100)) : null;
+  const lv = main?.T?.live;
+  const ctxPct = lv?.context?.pct != null ? Math.min(100, Math.round(lv.context.pct)) : main?.T?.ctx ? Math.min(100, Math.round(main.T.ctx / ctxWindow(main.T) * 100)) : null;
+  const usd = lv?.cost?.usd ?? main?.T?.costUsd;
+  const limits = (lv?.limits || []).map((l) => `${({ five_hour: '5h', seven_day: '7d' })[l.kind] || l.kind} ${(l.pct >= 90 ? R : l.pct >= 70 ? Y : (x) => x)(Math.round(l.pct) + '%')}` + (l.resetsAt ? D(' ↻' + fmtDur(Date.parse(l.resetsAt) - Date.now())) : '')).join(D(' · '));
   const repo = path.basename(worktrees()[0]?.path || ROOT);
   lines.push([O(bold('✻ switchyard')), main?.T?.model ? main.T.model.replace(/^claude-/, '') : '', repo + ' ' + P(baseBranch()),
     `${nodes.filter((n) => n.kind === 'session').length} sessions · ${worktrees().length || 1} worktrees`,
     ctxPct != null ? 'ctx ' + (ctxPct >= 85 ? R : ctxPct >= 65 ? Y : O)('█'.repeat(Math.round(ctxPct / 10))) + D('░'.repeat(10 - Math.min(10, Math.round(ctxPct / 10))) + ` ${ctxPct}%`) : '',
+    usd != null ? O('$' + usd.toFixed(2)) + (lv ? '' : D(' (transcript)')) : '',
+    limits,
     `${O(cnt('running') + ' working')} ${D('·')} ${Y(cnt('waiting') + ' waiting')} ${D('·')} ${G(cnt('done') + ' done')} ${D('·')} ${R(cnt('error') + ' failed')} ${D(`/ ${agents}`)}`,
     D(scope === 'repo' ? 'scope: repo' : 'scope: current') + (aiBusy ? O(' · haiku ' + SPIN[frameNo % 4]) : '')].filter(Boolean).join(D(' │ ')));
   lines.push(attentionBar());
@@ -863,7 +891,7 @@ function draw() {
 function tick() { frameNo++; buildTree(); draw(); }
 
 const IS_MAIN = (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-export { redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, mdTables, humanize, argSummary, fmtDur, slug };
+export { redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, readLive, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
     buildTree();

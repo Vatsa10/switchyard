@@ -142,7 +142,7 @@ function fixture() {
   fs.writeFileSync(path.join(real, '.loop', 'baseline.md'), '| metric | baseline | current | better |\n|---|---|---|---|\n| rows parsed | 0 | 120 | higher |\n');
   return { repo: real, proj };
 }
-const render = (fx, view, extra = []) => execFileSync('node', [SCRIPT, '--once', '--no-ai', '--plain', '--width', '140', '--height', '40', '--cwd', fx.repo, '--view', view, ...extra], { env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj, XDG_CACHE_HOME: path.join(fx.proj, '..', 'cache') }, encoding: 'utf8' });
+const render = (fx, view, extra = []) => execFileSync('node', [SCRIPT, '--once', '--no-ai', '--plain', '--width', extra.includes('--width') ? extra[extra.indexOf('--width') + 1] : '140', '--height', '40', '--cwd', fx.repo, '--view', view, ...extra.filter((x, i) => x !== '--width' && extra[i - 1] !== '--width')], { env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj, XDG_CACHE_HOME: path.join(fx.proj, '..', 'cache') }, encoding: 'utf8' });
 
 test('end to end: every view renders from a fixture repo', () => {
   const fx = fixture();
@@ -218,7 +218,7 @@ test('real shapes: agent files have sidechain entries and start with the Agent p
 
 test('real shapes: tree renders every agent with its final status', () => {
   const fx = realFixture();
-  const summary = render(fx, 'summary', ['--select', '0']);
+  const summary = render(fx, 'summary', ['--select', '0', '--width', '220']);
   assert.match(summary, /Dummy custom title/);
   assert.match(summary, /3 done · 1 failed \/ 4/);
   assert.match(summary, /Dummy nested job/);
@@ -265,4 +265,53 @@ test('project folders are found by recorded cwd: subfolders and hashed long name
   assert.match(out, /Dummy custom title/);
   assert.ok(!out.includes('another repo'));
   assert.match(out, /2 sessions/);
+});
+
+// ---------- live files from the in-session pane ----------
+test('readLive keeps fresh v1 files and skips stale, other versions and broken JSON', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'switchyard-live-'));
+  const now = Date.now();
+  const put = (name, body) => fs.writeFileSync(path.join(dir, name), typeof body === 'string' ? body : JSON.stringify(body));
+  put('fresh.json', { v: 1, sessionId: 'fresh', updatedAt: now - 60e3, pending: [] });
+  put('stale.json', { v: 1, sessionId: 'stale', updatedAt: now - 11 * 60e3, pending: [] });
+  put('v2.json', { v: 2, sessionId: 'v2', updatedAt: now, pending: [] });
+  put('broken.json', '{"v":1,"sessionId":"bro');
+  put('fresh.json.tmp', { v: 1, sessionId: 'tmp', updatedAt: now });
+  assert.deepEqual([...sy.readLive(dir, now).keys()], ['fresh']);
+  assert.equal(sy.readLive(path.join(dir, 'missing'), now).size, 0);
+});
+
+test('live agent status beats inferred status, never a notification', () => {
+  const now = Date.now();
+  const T = sy.newT('/x/agent-a.jsonl', 'agent'); T.mtime = now - 200e3; T.first = now - 600e3;
+  const node = (live, note) => ({ kind: 'agent', T, children: [], parent: { T: { last: now - 100e3 } }, liveAgent: live,
+    call: { note, step: { id: 'L', async: true, result: 'Async agent launched', endTs: now - 500e3 } } });
+  const run = (n) => { sy.computeStatus(n); return [n.status, n.inferred]; };
+  assert.deepEqual(run(node({ status: 'running' })), ['running', false]);
+  assert.deepEqual(run(node({ status: 'waiting' })), ['waiting', false]);
+  assert.deepEqual(run(node({ status: 'failed' })), ['error', false]);
+  assert.deepEqual(run(node({ status: 'running' }, 'done')), ['done', false]);
+});
+
+test('TUI: pending checks lead the needs-you bar; header shows live cost and limits', () => {
+  const fx = realFixture();
+  const cache = path.join(fx.proj, '..', 'cache');
+  const now = Date.now();
+  const write = (d) => { fs.mkdirSync(path.join(cache, 'switchyard', 'live'), { recursive: true }); fs.writeFileSync(path.join(cache, 'switchyard', 'live', SID + '.json'), JSON.stringify(d)); };
+  const base = { v: 1, sessionId: SID, cwd: fx.repo, model: 'claude-opus-5-5', effort: null, mode: 'default',
+    context: { tokens: 84000, window: 200000, pct: 42, compactions: 1 }, cost: { usd: 3.21 },
+    limits: [{ kind: 'five_hour', pct: 37, resetsAt: new Date(now + 7200e3).toISOString() }],
+    pending: [{ id: 'toolu_x', tool: 'Bash', summary: 'npm publish --token=••••', since: now - 12e3 }],
+    agents: [], turn: { running: true, startedAt: now - 30e3, edits: 0, errors: 0 }, recent: [] };
+  write({ ...base, updatedAt: now });
+  const out = render(fx, 'summary', ['--select', '0']);
+  const bar = out.split('\n')[1];
+  assert.match(bar, /^needs you ◆ Bash npm publish --token=•••• waiting 1\ds/);
+  assert.ok(bar.indexOf('◆ Bash') < bar.indexOf('✗'), 'pending before failed agents');
+  assert.match(out.split('\n')[0], /ctx ████░░░░░░ 42% │ \$3\.21 │ 5h 37% ↻1h59m|ctx ████░░░░░░ 42% │ \$3\.21 │ 5h 37% ↻2h00m/);
+  assert.match(out, /waiting on you/);
+  write({ ...base, updatedAt: now - 11 * 60e3 });
+  const old = render(fx, 'summary', ['--select', '0']);
+  assert.ok(!old.includes('◆ Bash'), 'stale live file ignored');
+  assert.match(old.split('\n')[0], /\$1\.23 \(transcript\)/, 'falls back to the transcript cost');
 });
