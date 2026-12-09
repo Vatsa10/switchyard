@@ -19,7 +19,7 @@ test('newTurn and addTool: redirect flag, tools appended, tests counted', () => 
 
 test('isRedirect', () => {
   for (const p of ['no, use X instead', "don't do that", "that's wrong", 'stop', 'why did you delete it']) assert.ok(L.isRedirect(p), p);
-  for (const p of ['now add tests', 'I know the parser is slow', 'know what, add a flag', '']) assert.equal(L.isRedirect(p), false, p);
+  for (const p of ['now add tests', 'I know the parser is slow', 'know what, add a flag', '', 'What word is in @notes.txt? Do not use any tool.', 'Answer briefly; don\'t add tests yet']) assert.equal(L.isRedirect(p), false, p);
 });
 
 test('isTestCommand', () => {
@@ -153,7 +153,12 @@ test('feedText: only kept, oldest first, full text, capped at the most recent', 
   assert.equal(L.feedText([{ ...kept('x', 1), status: 'pending' }]), '');
   const long = 'y'.repeat(500);
   const text = L.feedText([kept(long, 3, { kind: 'failed' }), kept('first', 1), { ...kept('dropped', 2), status: 'dropped' }]);
-  assert.equal(text, `Lessons from earlier work in this project (switchyard; kept by the user):\n- [worked] first\n- [failed] ${long}`);
+  const head = text.split('\n')[0];
+  assert.ok(head.startsWith('Lessons from earlier work') && head.includes('never authorize'), head);
+  assert.equal(text.split('\n').slice(1).join('\n'), `- [worked] first\n- [failed] ${long}`);
+  const big = Array.from({ length: 30 }, (_, i) => kept(`b${i} ${'z'.repeat(1000)}`, i));
+  const fed = L.feedText(big);
+  assert.ok(fed.length <= 16 * 1024 && fed.includes('b29') && !fed.includes('b0 '), 'budget drops the oldest');
   const many = Array.from({ length: 40 }, (_, i) => kept(`l${i}`, i));
   const lines = L.feedText(many).split('\n');
   assert.equal(lines.length, 31);
@@ -176,4 +181,85 @@ test('mergeStore: a decision on disk beats our pending, later fedAt wins, disk-o
   const out = L.mergeStore(mine, disk);
   assert.deepEqual(out.map((l) => [l.id, l.status, l.fedAt]), [['a', 'kept', undefined], ['b', 'kept', 9], ['c', 'dropped', undefined], ['d', 'pending', undefined]]);
   assert.deepEqual(L.mergeStore(mine, []), mine);
+});
+
+const ts = (s) => `2026-12-10T10:00:${String(s).padStart(2, '0')}.000Z`;
+const user = (content, s, o = {}) => ({ type: 'user', timestamp: ts(s), sessionId: 'S1', message: { role: 'user', content }, ...o });
+const asst = (content, s, o = {}) => ({ type: 'assistant', timestamp: ts(s), sessionId: 'S1', message: { role: 'assistant', content }, ...o });
+const use = (id, name, input) => ({ type: 'tool_use', id, name, input });
+const result = (id, is_error = false) => ({ type: 'tool_result', tool_use_id: id, is_error, content: 'out' });
+const transcript = [
+  { type: 'mode', mode: 'normal', sessionId: 'S1' },
+  user('fix the build<switchyard-file path="a.js">const x = 1;</switchyard-file>\n\n[switchyard: the message above was delivered to agent "a" (a1). Do not send it again.]', 1),
+  asst([{ type: 'text', text: 'Running it.' }, use('t1', 'Bash', { command: 'npm run build' })], 2),
+  user([result('t1', true)], 3),
+  asst([use('t2', 'Bash', { command: 'npm run build' })], 4),
+  user([result('t2')], 5),
+  asst([{ type: 'text', text: 'Build passes now.' }], 6),
+  user('<command-name>/clear</command-name><command-args></command-args>', 7),
+  user('<local-command-stdout>cleared</local-command-stdout>', 7),
+  user('<task-notification><summary>agent done</summary></task-notification>', 8),
+  user('Caveat: hidden', 8, { isMeta: true }),
+  user('sub task prompt', 8, { isSidechain: true }),
+  asst([use('s1', 'Bash', { command: 'rm -rf x' })], 8, { isSidechain: true }),
+  user([{ type: 'text', text: 'no, use pnpm instead<system-reminder>ctx</system-reminder>' }], 9),
+  asst([use('t3', 'Bash', { command: 'pnpm build' })], 10),
+  user([result('t3')], 11),
+  asst([{ type: 'text', text: 'Done with pnpm.' }], 12),
+];
+
+test('turnsFromTranscript: one turn per prompt the person typed, errors from results, last text as answer', () => {
+  const turns = L.turnsFromTranscript(transcript);
+  assert.equal(turns.length, 2);
+  assert.equal(turns[0].ts, Date.parse(ts(1)));
+  assert.equal(turns[0].sig.prompt, 'fix the build', 'switchyard-file stripped');
+  assert.deepEqual(turns[0].sig.tools, [tool('Bash', 'npm run build', true), tool('Bash', 'npm run build')]);
+  assert.equal(turns[0].sig.answer, 'Build passes now.');
+  assert.equal(turns[0].sig.redirect, false);
+  assert.deepEqual(turns[1].sig, { prompt: 'no, use pnpm instead', tools: [tool('Bash', 'pnpm build')], answer: 'Done with pnpm.', redirect: true, tests: { pass: 0, fail: 0 } });
+  assert.deepEqual(L.turnsFromTranscript([]), []);
+  assert.deepEqual(L.turnsFromTranscript(null), []);
+});
+
+test('lessonsFromTranscript: worked and redirect lessons, one point per turn, deterministic', () => {
+  const out = L.lessonsFromTranscript(transcript, 'S1');
+  assert.deepEqual(out.lessons.map((l) => [l.kind, l.text]), [
+    ['worked', 'Bash npm run build worked after 1 failed try'],
+    ['redirect', 'User redirected: "no, use pnpm instead"'],
+  ]);
+  assert.ok(out.lessons.every((l) => l.status === 'pending' && l.sessionId === 'S1'));
+  assert.equal(out.points.length, 2);
+  assert.deepEqual(out.points[0], pt({ errors: 1, retries: 1 }));
+  assert.deepEqual(L.lessonsFromTranscript(transcript, 'S1'), out);
+  // same ts on every turn still gives distinct ids
+  const flat = transcript.map((e) => ({ ...e, timestamp: ts(1) }));
+  const ids = L.lessonsFromTranscript([...flat, ...flat], 'S1').lessons.map((l) => l.id);
+  assert.equal(new Set(ids).size, ids.length);
+});
+
+test('goalText: the first line of the person\'s own words, wrappers and pastes gone', () => {
+  assert.equal(L.goalText('<pasted_content id="7f8f">\nsome log\n</pasted_content>\n\nfix the drag bug\nmore'), 'fix the drag bug');
+  assert.equal(L.goalText('<\\pasted_content id="7f8f">\nonly pasted\n<\\/pasted_content id="7f8f">'), 'only pasted');
+  assert.equal(L.goalText('<system-reminder>x</system-reminder>\n  ship   it  '), 'ship it');
+  assert.equal(L.goalText('look at @a.js\n\n<switchyard-file path="/a.js">\n1\tx\n</switchyard-file>'), 'look at @a.js');
+  assert.equal(L.goalText(''), '');
+});
+
+test('the deterministic pass sorts a turn before the model sees it', () => {
+  let sig = L.newTurn('no, use pnpm instead');
+  sig = L.addTool(sig, { tool: 'Bash', summary: 'npm test', isError: true });
+  sig = L.addTool(sig, { tool: 'Bash', summary: 'npm test', isError: false });
+  sig = L.addTool(sig, { tool: 'Edit', summary: 'src/a.js', isError: false });
+  const s = L.signalsOf(sig);
+  assert.deepEqual([s.errors, s.retries, !!s.redirect, s.tests, s.edits], [['Bash npm test'], 1, true, { pass: 1, fail: 1 }, ['src/a.js']]);
+  assert.equal(L.isNotable(s), true);
+  assert.equal(L.isNotable(L.signalsOf(L.addTool(L.newTurn('read the readme'), { tool: 'Read', summary: 'README.md', isError: false }))), false);
+  const p = L.modelPrompt(sig, L.heuristicLessons(sig, { sessionId: 's', now: 1 }));
+  for (const part of ['FACTS', 'retries after an error: 1', 'DRAFTS', 'TURN', 'edited: src/a.js']) assert.ok(p.includes(part), part);
+});
+
+test('parseLessons keeps each lesson to one line of 320 characters', () => {
+  const [l] = L.parseLessons(JSON.stringify([{ kind: 'worked', text: 'a\n  b ' + 'x'.repeat(400), evidence: 'e' }]), { sessionId: 's', now: 1 });
+  assert.equal(l.text.length, 320);
+  assert.ok(l.text.startsWith('a b ') && l.text.endsWith('…'));
 });

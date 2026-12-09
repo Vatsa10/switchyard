@@ -20,14 +20,17 @@ import {
 import type { LiveEvent } from './live.mjs'
 import { drawBand, drawPane } from './harness-ui'
 import {
-  LESSON_PROMPT,
   addTool,
-  digest,
+  goalText,
   feedText,
   fromJsonl,
   heuristicLessons,
   isRedirect,
+  isNotable,
+  lessonsFromTranscript,
   isTrivial,
+  modelPrompt,
+  signalsOf,
   mergeLessons,
   mergeStore,
   newTurn,
@@ -91,6 +94,7 @@ const S = {
   lessonsFile: '',
   lessonsLoad: null as Promise<void> | null,
   points: [] as TrendPoint[],
+  pastPoints: [] as TrendPoint[], // every earlier session's turns, oldest first, from the transcript pass
   sig: null as TurnSignals | null,
   contextFed: false, // prompt.context has sent the kept lessons to this conversation
 }
@@ -192,6 +196,7 @@ async function startSession($: Eng, cwd: string, isInteractive: boolean) {
   S.sessionId = await $.session.id()
   S.cacheDir = (await $.env.get('XDG_CACHE_HOME')) || `${(await $.env.get('HOME')) || ''}/.cache`
   S.lessonsLoad = loadLessons($, cwd, S.state.sessionId === S.sessionId).catch(() => {})
+  void S.lessonsLoad.then(() => learnFromPast($, cwd)).catch(() => {})
   S.state = reduce(S.state, { t: 'session', sessionId: S.sessionId, cwd })
   await update($, live, () => S.state)
   if (S.liveFile) await startLiveFile($)
@@ -369,7 +374,7 @@ async function deliverChat($: Eng, target: SwitchyardChatTarget, raw: string, is
 // absolute or ~/; agents' @names and paths that aren't there stay plain text.
 async function fileMentions($: Eng, text: string): Promise<string[]> {
   const cwd = await $.session.cwd()
-  const home = (await $.process.hookEnv().catch(() => ({} as Record<string, string>))).HOME ?? ''
+  const home = (await $.env.get('HOME')) || ''
   const out: string[] = []
   for (const m of text.matchAll(/(?:^|\s)@((?:~\/|\/|\.{1,2}\/)?[\w.\-\/]*[\w\/])(?:#L(\d+)(?:-(\d+))?)?/g)) {
     const rel = m[1] ?? ''
@@ -547,14 +552,55 @@ async function loadLessons($: Eng, cwd: string, isSameSession: boolean) {
   S.lessons = (await $.fs.exists(S.lessonsFile)) ? fromJsonl(await $.fs.read(S.lessonsFile)) : []
   // after a reload the goal and mode survive in the atom; a new session starts without a goal
   const prev = await read($, harness)
-  if (isSameSession) [S.goal, S.lessonsMode] = [prev.goal, prev.mode]
+  if (isSameSession) [S.goal, S.lessonsMode] = [prev.goal && { ...prev.goal, text: goalText(prev.goal.text) }, prev.mode]
   S.contextFed = isSameSession
   await publishHarness($)
 }
 
+// Since day one: every earlier session of this project, oldest first, through the deterministic pass alone (no
+// model reads history). A transcript unchanged since the last pass is not read again; this session is learned live.
+async function learnFromPast($: Eng, cwd: string) {
+  const home = (await $.env.get('HOME')) || ''
+  const slug = cwd.replace(/[^a-zA-Z0-9]/g, '-')
+  const dir = `${(await $.env.get('CLAUDE_CONFIG_DIR')) || `${home}/.claude`}/projects/${slug}`
+  if (!home || !(await $.fs.exists(dir))) return
+  const seenFile = `${S.cacheDir}/switchyard/lessons/${slug}.seen.json`
+  // per transcript: its size when last read and the trend points it gave, so an unchanged one is never read again
+  const seen: Record<string, { size: number; points: TrendPoint[] }> = (await $.fs.exists(seenFile)) ? JSON.parse(await $.fs.read(seenFile).catch(() => '{}')) : {}
+  const files = []
+  for (const x of await $.fs.list(dir)) {
+    if (x.kind !== 'file' || !x.name.endsWith('.jsonl') || x.name === `${S.sessionId}.jsonl`) continue
+    const st = await $.fs.stat(`${dir}/${x.name}`).catch(() => null)
+    if (st) files.push({ name: x.name, size: st.size, mtime: st.mtimeMs })
+  }
+  files.sort((a, b) => a.mtime - b.mtime)
+  const points: TrendPoint[] = []
+  let found: Lesson[] = []
+  for (const f of files) {
+    const was = seen[f.name]
+    if (was && was.size === f.size) {
+      points.push(...was.points)
+      continue
+    }
+    // shortcut: a transcript past 32 MiB is read up to there; raise the cap if long sessions lose their tail
+    let text = ''
+    for (let at = 0; at < Math.min(f.size, 32 * 1024 * 1024); at += 4 * 1024 * 1024)
+      text += await $.fs.read(`${dir}/${f.name}`, { offset: at, length: 4 * 1024 * 1024 })
+    const entries = text.split('\n').flatMap(l => { try { return l ? [JSON.parse(l)] : [] } catch { return [] } })
+    const r = lessonsFromTranscript(entries, f.name.replace(/\.jsonl$/, ''))
+    points.push(...r.points)
+    found = [...found, ...r.lessons] // history is offered, never kept unasked
+    seen[f.name] = { size: f.size, points: r.points.slice(-50) }
+  }
+  S.pastPoints = points.slice(-200)
+  if (found.length) S.lessons = mergeLessons(S.lessons, found)
+  await saveLessons($)
+  await $.fs.write(seenFile, JSON.stringify(seen))
+}
+
 async function publishHarness($: Eng) {
   S.lessonsWaiting = S.lessons.filter(l => l.status === 'pending').length
-  await update($, harness, () => ({ goal: S.goal, lessons: S.lessons, trend: trendOf(S.points), mode: S.lessonsMode }))
+  await update($, harness, () => ({ goal: S.goal, lessons: S.lessons, trend: trendOf([...S.pastPoints, ...S.points]), mode: S.lessonsMode }))
 }
 
 async function saveLessons($: Eng) {
@@ -581,7 +627,8 @@ function harnessSubmit($: Eng, raw: string, isMidTurn: boolean) {
   const text = raw.replace(/<switchyard-file[\s\S]*?<\/switchyard-file>/g, '').trim()
   if (isMidTurn && S.sig) S.sig = { ...S.sig, redirect: S.sig.redirect || isRedirect(text) }
   else S.sig = newTurn(text)
-  if (!S.goal && text) S.goal = { text: text.split('\n')[0] ?? text, source: 'first-prompt', todos: [] }
+  const goal = goalText(text)
+  if (!S.goal && goal) S.goal = { text: goal, source: 'first-prompt', todos: [] }
   // the conversation's first prompt gets them all from prompt.context, which runs after this
   const fresh = S.contextFed ? S.lessons.filter(l => l.status === 'kept' && !l.fedAt) : []
   const feed = feedText(fresh)
@@ -602,16 +649,19 @@ async function harnessTool($: Eng, tool: string, input: unknown, isError: boolea
 // After a main turn: the small fast model reads a digest of it; no answer or no lessons falls back to the signals.
 async function learnTurn($: Eng, sig: TurnSignals) {
   S.points = [...S.points, pointOf(sig)].slice(-50)
-  if (!isTrivial(sig)) {
-    const meta = { sessionId: S.sessionId, now: Date.now() }
+  // deterministic first: the turn's facts and the rule-made drafts; the model only sees a turn that holds
+  // something to learn from, and only to confirm, sharpen or drop those drafts
+  const meta = { sessionId: S.sessionId, now: Date.now() }
+  const drafts = heuristicLessons(sig, meta)
+  if (!isTrivial(sig) && isNotable(signalsOf(sig))) {
     let found: Lesson[] = []
     try {
-      const r = await $.model.complete({ model: 'haiku', prompt: `${LESSON_PROMPT}\n\n${digest(sig)}`, timeoutMs: 60000 })
+      const r = await $.model.complete({ model: 'haiku', prompt: modelPrompt(sig, drafts), timeoutMs: 60000 })
       if (r.isAnswered) found = parseLessons(r.text, meta)
     } catch {
-      // no model (offline, cloud session, allowlist): the heuristic lessons below
+      // no model (offline, cloud session, allowlist): the drafts below
     }
-    if (!found.length) found = heuristicLessons(sig, meta)
+    if (!found.length) found = drafts
     if (S.lessonsMode === 'auto') found = found.map(l => ({ ...l, status: 'kept' as const }))
     S.lessons = mergeLessons(S.lessons, found)
   }

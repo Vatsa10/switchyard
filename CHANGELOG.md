@@ -7,11 +7,16 @@
 - Panel below the prompt, in the status line's place (`panel`, default on): model, context, cost, limits, goal, lessons waiting, agents. `/switchyard:panel [on|off]`. The band above the prompt is gone.
 - Chat box parity with Claude Code's prompt: `@file`, `@file#L10-20` and `@folder/` attach the file (read through the Read tool, so deny rules hold) or the listing; the trace shows your message as typed, images as `[Image #n]`. An image alone sends.
 
+- Learning from day one: at session start every earlier transcript of the project is read once, oldest first, through a deterministic pass (no model): redirects, retries that worked, calls that kept failing, failing tests; offered as pending lessons, and the trend starts from that history. A transcript is not read again until it changes.
+- Deterministic before the model: each turn's facts (errors, retries, redirect, tests, edits) are computed first; only a turn with one of them goes to the small model, which sees the facts and rule-made drafts and may only confirm, sharpen or drop them, adding a decision or open item only with a quote.
+- Lessons are one line of at most 320 characters; what goes back to Claude is framed as notes that never authorize an action, within 16K characters, oldest dropped first (ideas from DeepSeek Harness's timeline and session-reference plugins).
+- The pane wraps every line to its width, nothing cut, at any width you drag it to; keep / drop sit under the lesson.
 - The pane says its edge can be dragged to resize it (Claude Code keeps the width, up to 45%).
 
 ### Changed
 - A newly copied image is offered (**📎 attach copied image**) instead of attached unasked: copying from a browser, Slack or Finder can carry a picture.
 - `hideStatusLine` is replaced by `panel`.
+- The goal is the first line of your own words: pasted text and wrappers such as `<pasted_content>` are skipped. "Do not …" inside a new request is no longer taken for a redirect.
 
 ## 0.6.0 (2026-12-09)
 
