@@ -166,3 +166,69 @@ test('status line script renders from stdin', () => {
   const out = execFileSync('node', [HUD], { input: JSON.stringify({ model: { display_name: 'Opus' }, workspace: { current_dir: os.tmpdir() }, cost: { total_cost_usd: 1.5 } }), encoding: 'utf8' });
   assert.match(sy.strip(out), /\[Opus\].*\$1\.50/);
 });
+
+// ---------- real transcript shapes (Claude Code 2.1.x), dummy content ----------
+const REAL = fileURLToPath(new URL('./fixtures/real-shapes', import.meta.url));
+function realFixture() {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'switchyard-real-'));
+  const repo = path.join(base, 'repo');
+  fs.mkdirSync(repo);
+  git(['init', '-q', '-b', 'main'], repo);
+  const real = fs.realpathSync(repo);
+  const dir = path.join(base, 'proj', sy.slug(real));
+  fs.cpSync(REAL, dir, { recursive: true });
+  const old = new Date(Date.now() - 600e3);
+  const fix = (p) => {
+    for (const f of fs.readdirSync(p, { withFileTypes: true })) {
+      const q = path.join(p, f.name);
+      if (f.isDirectory()) fix(q);
+      else { if (q.endsWith('.jsonl')) fs.writeFileSync(q, fs.readFileSync(q, 'utf8').replaceAll('/work/repo', real)); fs.utimesSync(q, old, old); }
+    }
+  };
+  fix(dir);
+  return { repo: real, proj: path.join(base, 'proj') };
+}
+const ingestFile = (file, kind) => { const T = sy.newT(file, kind); for (const l of fs.readFileSync(file, 'utf8').split('\n')) if (l) sy.ingest(T, JSON.parse(l)); return T; };
+const SID = '11111111-2222-4333-8444-555555555555';
+
+test('real shapes: notifications dedupe, match by tool-use-id, and carry the worktree', () => {
+  const T = ingestFile(path.join(REAL, SID + '.jsonl'), 'session');
+  const [sync, bg1, bg2] = T.agentCalls;
+  assert.equal(T.agentCalls.length, 3);
+  assert.ok(!sy.isBgStep(sync.step) && sy.isBgStep(bg1.step) && sy.isBgStep(bg2.step));
+  assert.equal(bg1.note, 'done');
+  assert.equal(bg1.noteText, 'Dummy final report from the background agent.');
+  assert.deepEqual(bg1.worktree, { path: '/work/repo/.claude/worktrees/agent-a1', branch: 'worktree-agent-a1' });
+  assert.equal(bg2.note, 'error', 'failed notification seen only as a queue operation');
+  assert.equal(T.steps.filter((s) => s.role === 'note' && s.text.includes('Dummy background job')).length, 1, 'enqueue + user entry counted once');
+  assert.ok(T.orphanNotes.has('toolu_nested'), 'nested agent notification kept for the tree');
+  assert.deepEqual(sy.todosOf(T), [{ content: 'Dummy task one', status: 'in_progress', activeForm: undefined }]);
+  assert.equal(T.customTitle, 'Dummy custom title');
+  assert.equal(T.title, 'Dummy request: split the work across agents', 'slash command is not the title');
+  assert.ok(!T.steps.some((s) => s.text?.includes('Dummy compact summary')));
+  assert.ok(T.steps.some((s) => s.role === 'note' && s.text === 'context compacted'));
+});
+
+test('real shapes: agent files have sidechain entries and start with the Agent prompt', () => {
+  const A = ingestFile(path.join(REAL, SID, 'subagents', 'agent-a00000000000000a1.jsonl'), 'agent');
+  assert.equal(A.prompt, 'Dummy background prompt');
+  assert.equal(A.agentCalls[0].step.id, 'toolu_nested');
+  assert.equal(A.lastStop, 'tool_use', 'agents never end on end_turn');
+});
+
+test('real shapes: tree renders every agent with its final status', () => {
+  const fx = realFixture();
+  const summary = render(fx, 'summary', ['--select', '0']);
+  assert.match(summary, /Dummy custom title/);
+  assert.match(summary, /3 done · 1 failed \/ 4/);
+  assert.match(summary, /Dummy nested job/);
+  assert.match(summary, /Dummy failing job/);
+  const trace = render(fx, 'trace', ['--select', '0']);
+  assert.ok(!trace.includes('Dummy compact summary'));
+});
+
+test('ctxWindow and projDir', () => {
+  assert.equal(sy.ctxWindow({ ctx: 150000, model: 'claude-opus-5-5' }), 200000);
+  assert.equal(sy.ctxWindow({ ctx: 250000, model: 'claude-opus-5-5' }), 1000000);
+  assert.equal(sy.projDir('/a/b.c_d'), path.join(process.env.SWITCHYARD_PROJECTS || path.join(os.homedir(), '.claude', 'projects'), '-a-b-c-d'));
+});

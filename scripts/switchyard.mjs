@@ -86,6 +86,12 @@ const fmtDur = (ms) => { const s = Math.max(0, Math.floor((ms || 0) / 1000)); re
 const fmtK = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0);
 const clock = (ts) => ts ? new Date(ts).toTimeString().slice(0, 5) : '     ';
 const slug = (p) => p.replace(/[^a-zA-Z0-9]/g, '-');
+// Claude Code names a project folder slug(launch cwd); past 200 chars it keeps 200 and appends '-<hash>'.
+function projDir(p) {
+  const s = slug(p), d = path.join(PROJ, s);
+  if (s.length <= 200 || fs.existsSync(d)) return d;
+  try { const hit = fs.readdirSync(PROJ).find((x) => x.startsWith(s.slice(0, 200) + '-')); return hit ? path.join(PROJ, hit) : d; } catch { return d; }
+}
 
 // ---------------- git ----------------
 function git(args, cwd, timeout = 1500) {
@@ -122,7 +128,7 @@ const tmap = new Map();
 function newT(file, kind) {
   return { file, kind, id: path.basename(file, '.jsonl'), offset: 0, partial: '', size: 0, mtime: 0,
     steps: [], byTool: new Map(), agentCalls: [], todos: null, tasks: new Map(), files: new Map(), tests: null,
-    errors: [], ctx: 0, out: 0, first: null, last: null, cwd: null, prompt: null, title: null, model: null, lastStop: null, side: new Map(), rev: 0 };
+    errors: [], ctx: 0, out: 0, first: null, last: null, cwd: null, prompt: null, title: null, model: null, lastStop: null, side: new Map(), rev: 0, notes: new Set(), orphanNotes: new Map(), customTitle: null };
 }
 function getT(file, kind) { let T = tmap.get(file); if (!T) { T = newT(file, kind); tmap.set(file, T); } return T; }
 function readNew(T) {
@@ -154,16 +160,20 @@ function ingest(T, e) {
   }
   const ts = Date.parse(e.timestamp) || null;
   if (ts) { T.first ??= ts; T.last = ts; }
-  if (e.cwd) T.cwd = e.cwd;
+  if (e.cwd) T.cwd = e.cwd; // only on message/attachment/system entries, not on metadata rows
+  if (e.type === 'custom-title' && e.customTitle) { T.customTitle = e.customTitle; return; }
+  // background-task notifications are always enqueued; only some are later written as user entries
+  if (e.type === 'queue-operation') { if (e.operation === 'enqueue' && typeof e.content === 'string' && e.content.includes('<task-notification>')) onNote(T, e.content, ts); return; }
+  if (e.type === 'system' && e.subtype === 'compact_boundary') { T.steps.push({ role: 'note', text: 'context compacted', ts }); return; }
   const m = e.message;
   if (!m) return;
   if (e.type === 'user') {
-    if (e.isMeta) return;
+    if (e.isMeta || e.isCompactSummary) return;
     if (typeof m.content === 'string') return userText(T, m.content, ts);
     for (const b of m.content || []) {
       if (b.type === 'tool_result') {
         const s = T.byTool.get(b.tool_use_id);
-        if (s) { s.result = clean(resText(b.content)); s.isError = !!b.is_error; s.endTs = ts; onResult(T, s); }
+        if (s) { s.result = clean(resText(b.content)); s.isError = !!b.is_error; s.endTs = ts; s.async = !!e.toolUseResult?.isAsync; s.tur = e.toolUseResult; onResult(T, s); }
       } else if (b.type === 'text') userText(T, b.text, ts);
     }
   } else if (e.type === 'assistant') {
@@ -195,23 +205,25 @@ function userText(T, raw, ts) {
     T.steps.push({ role: 'note', text: s.replace(/<[^>]+>/g, ' ').trim(), ts }); return;
   }
   if (T.kind === 'agent' && T.prompt == null) T.prompt = s;
-  if (!T.title) T.title = firstLine(s);
+  if (!T.title && !cmd) T.title = firstLine(s);
   T.steps.push({ role: 'user', text: s, ts });
 }
 function onNote(T, s, ts) {
+  s = s.slice(s.indexOf('<task-notification>'));
   const g = (k) => (s.match(new RegExp(`<${k}>([\\s\\S]*?)</${k}>`)) || [])[1]?.trim();
-  const id = g('task-id') || g('agent-id') || g('agentId') || '';
-  const st = g('status') || '';
+  const tuid = g('tool-use-id') || '', id = g('task-id') || g('agent-id') || g('agentId') || '';
+  const st = g('status') || ''; // completed | failed | killed | stopped
+  const key = (tuid || id) + '|' + st;
+  if (T.notes.has(key)) return; // same notification: queue enqueue, then maybe a user entry
+  T.notes.add(key);
   const sum = g('summary') || s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   T.steps.push({ role: 'note', text: sum, ts });
-  for (const c of T.agentCalls) {
-    if (c.note) continue;
-    const lt = c.step.result || '';
-    if ((id && lt.includes(id)) || (c.desc && sum.includes(c.desc))) {
-      c.note = /fail|error|killed|stopped|cancel/i.test(st + ' ' + sum) ? 'error' : 'done';
-      c.noteTs = ts; c.noteText = g('result') || sum; break;
-    }
-  }
+  const wp = g('worktreePath');
+  const note = { note: /fail|error|killed|stopped|cancel/i.test(st || sum) ? 'error' : 'done', noteTs: ts, noteText: g('result') || sum, ...(wp && { worktree: { path: wp, branch: g('worktreeBranch') } }) };
+  const c = (tuid && T.agentCalls.find((x) => x.step.id === tuid)) ||
+    T.agentCalls.find((x) => !x.note && ((id && (x.step.tur?.agentId === id || (x.step.result || '').includes(id))) || (x.desc && sum.includes(x.desc))));
+  if (c) Object.assign(c, note);
+  else if (tuid) T.orphanNotes.set(tuid, note); // a nested agent's notification can land in its ancestor's transcript
 }
 function onTool(T, s) {
   const i = s.input;
@@ -242,7 +254,10 @@ function onResult(T, s) {
     if (p || f) T.tests = { pass: +(p?.[1] || 0), fail: +(f?.[1] || 0), cmd: i.description || firstLine(i.command), ts: s.endTs };
   }
 }
+// shortcut: transcripts don't record the window size; anything past 200k must be a 1M-context session. Live files give the exact size.
+const ctxWindow = (T) => T.ctx > 200000 || /\[1m\]/.test(T.model || '') ? 1000000 : 200000;
 const todosOf = (T) => T ? (T.todos || (T.tasks.size ? [...T.tasks.values()] : null)) : null;
+const isBgStep = (s) => !!s && (s.async || isBgLaunch(s.result));
 const isBgLaunch = (r) => !!r && r.length < 2000 && /background|agentId|agent_id|async agent|launched/i.test(r) && !/completed|finished/i.test(r);
 
 // ---------------- model: sessions -> agent tree ----------------
@@ -253,7 +268,7 @@ function discover() {
   const sessions = [];
   const seen = new Set();
   for (const r of roots) {
-    const dir = path.join(PROJ, slug(r));
+    const dir = projDir(r);
     let ents; try { ents = fs.readdirSync(dir); } catch { continue; }
     for (const f of ents) {
       if (!f.endsWith('.jsonl')) continue;
@@ -264,6 +279,7 @@ function discover() {
       const T = getT(fp, 'session');
       const sub = path.join(dir, f.slice(0, -6), 'subagents');
       try { T.agentFiles = fs.readdirSync(sub).filter((x) => x.endsWith('.jsonl')).map((x) => path.join(sub, x)); } catch { T.agentFiles = []; }
+      for (const af of T.agentFiles) { const A = getT(af, 'agent'); if (A.toolUseId === undefined) { try { A.toolUseId = JSON.parse(fs.readFileSync(af.slice(0, -6) + '.meta.json', 'utf8')).toolUseId || null; } catch { A.toolUseId = null; } } }
       sessions.push(T);
     }
   }
@@ -280,11 +296,14 @@ function buildTree() {
     pool.forEach(readNew);
     pool.push(...T.side.values());
     const used = new Set();
-    const root = { key: T.file, T, kind: 'session', title: T.title || 'session ' + T.id.slice(0, 8), children: [], depth: 0 };
+    const orphans = new Map([T, ...pool].flatMap((x) => [...x.orphanNotes]));
+    if (orphans.size) for (const x of pool) for (const c of x.agentCalls) if (!c.note && orphans.has(c.step.id)) Object.assign(c, orphans.get(c.step.id));
+    const root = { key: T.file, T, kind: 'session', title: T.customTitle || T.title || 'session ' + T.id.slice(0, 8), children: [], depth: 0 };
     const attach = (parent, PT, depth) => {
       for (const c of PT.agentCalls) {
         const cp = norm(c.prompt).slice(0, 300);
-        const at = pool.find((a) => !used.has(a) && a.prompt && cp && (norm(a.prompt).startsWith(cp) || cp.startsWith(norm(a.prompt).slice(0, 300))));
+        const at = pool.find((a) => !used.has(a) && a.toolUseId === c.step.id) ||
+          pool.find((a) => !used.has(a) && a.prompt && cp && (norm(a.prompt).startsWith(cp) || cp.startsWith(norm(a.prompt).slice(0, 300))));
         if (at) used.add(at);
         const n = { key: at ? at.file : PT.file + '#' + c.step.id, T: at || null, kind: 'agent', call: c, title: c.desc, children: [], depth, parent };
         parent.children.push(n);
@@ -298,7 +317,7 @@ function buildTree() {
   const flat = [];
   const walk = (n) => { flat.push(n); n.children.forEach(walk); };
   out.forEach(walk);
-  for (const n of flat) n.wt = wtFor(n.T?.cwd) || (n.parent ? n.parent.wt : wtFor(ROOT));
+  for (const n of flat) n.wt = wtFor(n.T?.cwd) || wtFor(n.call?.worktree?.path) || (n.parent ? n.parent.wt : wtFor(ROOT));
   for (let i = flat.length - 1; i >= 0; i--) computeStatus(flat[i]);
   nodes = flat; byKey = new Map(flat.map((n) => [n.key, n]));
 }
@@ -314,7 +333,7 @@ function computeStatus(n) {
     const s = c?.step;
     if (s?.isError || c?.note === 'error') st = 'error';
     else if (c?.note === 'done') st = 'done';
-    else if (s && s.result != null && !isBgLaunch(s.result)) st = 'done';
+    else if (s && s.result != null && !isBgStep(s)) st = 'done';
     else if (T) {
       const pending = [...T.byTool.values()].some((x) => x.result == null);
       if (now - T.mtime < 45e3 || (pending && now - T.mtime < 900e3)) st = kidsLive && now - T.mtime > 15e3 ? 'waiting' : 'running';
@@ -325,7 +344,7 @@ function computeStatus(n) {
   }
   n.status = st;
   n.start = c?.step.ts || T?.first || null;
-  n.end = st === 'done' || st === 'error' || st === 'idle' || st === 'yours' ? (c?.noteTs || c?.step.endTs && !isBgLaunch(c.step.result) && c.step.endTs || T?.last || null) : null;
+  n.end = st === 'done' || st === 'error' || st === 'idle' || st === 'yours' ? (c?.noteTs || c?.step.endTs && !isBgStep(c.step) && c.step.endTs || T?.last || null) : null;
 }
 const icon = (st) => ({ running: O(SPIN[frameNo % 4]), waiting: Y('◷'), done: G('✓'), error: R('✗'), idle: D('○'), yours: B('?') })[st] || D('·');
 
@@ -367,7 +386,7 @@ function digest(n) {
   if (T.errors.length) parts.push('Errors:\n' + T.errors.slice(-3).map((e) => e.text).join('\n'));
   const msgs = T.steps.filter((s) => s.role === 'assistant').slice(-8).map((s) => s.text.slice(0, 400));
   if (msgs.length) parts.push('Recent agent messages:\n' + msgs.join('\n---\n'));
-  if (c?.step.result && !isBgLaunch(c.step.result)) parts.push('Final result:\n' + c.step.result.slice(0, 1500));
+  if (c?.step.result && !isBgStep(c.step)) parts.push('Final result:\n' + c.step.result.slice(0, 1500));
   return `You summarize one coding agent's work for an engineer supervising many parallel agents.
 Output exactly three lines, plain text, no markdown, max 22 words each:
 Done: <concrete outcomes achieved so far>
@@ -389,7 +408,7 @@ function maybeSummarize(n, force) {
   const size = T.size;
   let out = '';
   let p;
-  try { p = spawn('claude', ['-p', '--model', MODEL], { cwd: os.tmpdir(), env: { ...process.env, SWITCHYARD_CHILD: '1' }, stdio: ['pipe', 'pipe', 'ignore'] }); }
+  try { p = spawn('claude', ['-p', '--model', MODEL, '--no-session-persistence'], { cwd: os.tmpdir(), env: { ...process.env, SWITCHYARD_CHILD: '1' }, stdio: ['pipe', 'pipe', 'ignore'] }); }
   catch { aiMissing = true; return; }
   aiBusy = n.key;
   const to = setTimeout(() => p.kill(), 90e3);
@@ -472,7 +491,7 @@ function summaryLines(n, w) {
     if (sm?.text) section(L, w, 'summary' + D(sm.rev === T.size ? '  haiku · current' : `  haiku · ${fmtDur(Date.now() - sm.ts)} old`), sm.text.split('\n').flatMap((l) => wrap(l, w)).map((l) => /^Risk:/i.test(l) && !/none/i.test(l) ? Y(l) : l));
     else if (AI && !aiMissing) section(L, w, 'summary', [D(aiBusy === n.key ? 'summarizing with haiku…' : 'press s to summarize with haiku')]);
   }
-  if (n.status === 'error') section(L, w, 'blocked', wrap(firstLine(c?.step.result || c?.noteText || T?.errors.at(-1)?.text || 'failed'), w).map(R), R);
+  if (n.status === 'error') section(L, w, 'blocked', wrap(firstLine(c?.noteText || c?.step.result || T?.errors.at(-1)?.text || 'failed'), w).map(R), R);
   else if (T?.errors.length) section(L, w, 'issues', T.errors.slice(-2).flatMap((e) => wrap(e.text, w - 2)).map((l) => Y('! ') + l), Y);
   if (td?.length) {
     section(L, w, 'done', td.filter((t) => t.status === 'completed').map((t) => G('✓ ') + t.content));
@@ -499,7 +518,7 @@ function summaryLines(n, w) {
     section(L, w, `agents  ${D(n.children.length + ' spawned')}`, [[cnt('running') && O(cnt('running') + ' running'), cnt('waiting') && Y(cnt('waiting') + ' waiting'), cnt('done') && G(cnt('done') + ' done'), cnt('error') && R(cnt('error') + ' failed')].filter(Boolean).join(D(' · '))]
       .concat(n.children.slice(0, 8).map((k) => `${icon(k.status)} ${k.title} ${D(k.start ? fmtDur((k.end || Date.now()) - k.start) : '')}`)));
   }
-  const fin = c && (c.noteText || (c.step.result && !isBgLaunch(c.step.result) ? c.step.result : '')) || (n.status === 'done' && T ? T.steps.filter((s) => s.role === 'assistant').at(-1)?.text : '');
+  const fin = c && (c.noteText || (c.step.result && !isBgStep(c.step) ? c.step.result : '')) || (n.status === 'done' && T ? T.steps.filter((s) => s.role === 'assistant').at(-1)?.text : '');
   if (fin && (n.status === 'done' || n.status === 'error')) section(L, w, 'result', wrap(fin, w).slice(0, 12));
   if (n.kind === 'session' && T) {
     const lastUser = [...T.steps].reverse().find((s) => s.role === 'user');
@@ -722,7 +741,7 @@ function timelineLines(w) {
 function attentionBar() {
   const items = [];
   for (const n of nodes) {
-    if (n.status === 'error') items.push(R('✗ ' + n.title) + ' ' + D(firstLine(n.call?.step.result || n.call?.noteText || 'failed').slice(0, 40)));
+    if (n.status === 'error') items.push(R('✗ ' + n.title) + ' ' + D(firstLine(n.call?.noteText || n.call?.step.result || 'failed').slice(0, 40)));
     else if (n.status === 'yours') items.push(B('? ' + n.title.slice(0, 30)) + ' ' + D('waiting for your reply'));
   }
   for (const r of mergeRows()) if (r.state === 'ready') items.push(G('✓ ⎇ ' + r.ref) + ' ' + D('ready to merge'));
@@ -738,7 +757,7 @@ function frame(W, H) {
   const main = nodes.find((n) => n.kind === 'session');
   const cnt = (s) => nodes.filter((n) => n.kind === 'agent' && n.status === s).length;
   const agents = nodes.filter((n) => n.kind === 'agent').length;
-  const ctxPct = main?.T?.ctx ? Math.round(main.T.ctx / 200000 * 100) : null;
+  const ctxPct = main?.T?.ctx ? Math.min(100, Math.round(main.T.ctx / ctxWindow(main.T) * 100)) : null;
   const repo = path.basename(worktrees()[0]?.path || ROOT);
   lines.push([O(bold('✻ switchyard')), main?.T?.model ? main.T.model.replace(/^claude-/, '') : '', repo + ' ' + P(baseBranch()),
     `${nodes.filter((n) => n.kind === 'session').length} sessions · ${worktrees().length || 1} worktrees`,
@@ -827,7 +846,7 @@ function draw() {
 function tick() { frameNo++; buildTree(); draw(); }
 
 const IS_MAIN = (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-export { redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, mdTables, humanize, argSummary, fmtDur, slug };
+export { redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projDir, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
     buildTree();
