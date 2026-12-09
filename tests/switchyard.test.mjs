@@ -142,7 +142,7 @@ function fixture() {
   fs.writeFileSync(path.join(real, '.loop', 'baseline.md'), '| metric | baseline | current | better |\n|---|---|---|---|\n| rows parsed | 0 | 120 | higher |\n');
   return { repo: real, proj };
 }
-const render = (fx, view, extra = []) => execFileSync('node', [SCRIPT, '--once', '--no-ai', '--plain', '--width', '140', '--height', '40', '--cwd', fx.repo, '--view', view, ...extra], { env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj }, encoding: 'utf8' });
+const render = (fx, view, extra = []) => execFileSync('node', [SCRIPT, '--once', '--no-ai', '--plain', '--width', '140', '--height', '40', '--cwd', fx.repo, '--view', view, ...extra], { env: { ...process.env, SWITCHYARD_PROJECTS: fx.proj, XDG_CACHE_HOME: path.join(fx.proj, '..', 'cache') }, encoding: 'utf8' });
 
 test('end to end: every view renders from a fixture repo', () => {
   const fx = fixture();
@@ -227,8 +227,42 @@ test('real shapes: tree renders every agent with its final status', () => {
   assert.ok(!trace.includes('Dummy compact summary'));
 });
 
-test('ctxWindow and projDir', () => {
+test('ctxWindow', () => {
   assert.equal(sy.ctxWindow({ ctx: 150000, model: 'claude-opus-5-5' }), 200000);
   assert.equal(sy.ctxWindow({ ctx: 250000, model: 'claude-opus-5-5' }), 1000000);
-  assert.equal(sy.projDir('/a/b.c_d'), path.join(process.env.SWITCHYARD_PROJECTS || path.join(os.homedir(), '.claude', 'projects'), '-a-b-c-d'));
+});
+
+test('background agent with no notification is done (inferred) only when idle, settled and passed by its parent', () => {
+  const now = Date.now();
+  const agentT = (ago, pendingTool) => {
+    const T = sy.newT('/x/agent-a.jsonl', 'agent');
+    T.mtime = now - ago * 1000; T.first = now - 600e3;
+    if (pendingTool) T.byTool.set('t', { result: null });
+    return T;
+  };
+  const node = (T, parentLast) => ({ kind: 'agent', T, children: [], parent: { T: { last: parentLast } },
+    call: { step: { id: 'L', async: true, result: 'Async agent launched', endTs: now - 500e3 } } });
+  const run = (n) => { sy.computeStatus(n); return [n.status, n.inferred]; };
+  assert.deepEqual(run(node(agentT(200), now - 100e3)), ['done', true]);
+  assert.deepEqual(run(node(agentT(60), now - 100e3)), ['idle', false], 'changed in the last 120s');
+  assert.deepEqual(run(node(agentT(200, true), now - 100e3)), ['running', false], 'tool call still waiting');
+  assert.deepEqual(run(node(agentT(200), now - 550e3)), ['idle', false], 'parent has not moved past the launch');
+  const n = node(agentT(200), now - 100e3); n.call.note = 'error';
+  assert.deepEqual(run(n), ['error', false], 'a real notification wins');
+});
+
+test('project folders are found by recorded cwd: subfolders and hashed long names', () => {
+  const fx = realFixture();
+  const sid = '99999999-2222-4333-8444-555555555555';
+  const row = (cwd, text) => JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), cwd, sessionId: sid, message: { role: 'user', content: text } }) + '\n';
+  const sub = path.join(fx.repo, 'apps', 'web'); fs.mkdirSync(sub, { recursive: true });
+  const long = path.join(fx.proj, 'x'.repeat(200) + '-1a2b3c'); fs.mkdirSync(long);
+  fs.writeFileSync(path.join(long, sid + '.jsonl'), row(sub, 'Dummy prompt from a subfolder session'));
+  const other = path.join(fx.proj, '-elsewhere'); fs.mkdirSync(other);
+  fs.writeFileSync(path.join(other, 'o.jsonl'), row('/elsewhere', 'Dummy prompt from another repo'));
+  const out = render(fx, 'summary');
+  assert.match(out, /Dummy prompt from a subfolder session/);
+  assert.match(out, /Dummy custom title/);
+  assert.ok(!out.includes('another repo'));
+  assert.match(out, /2 sessions/);
 });

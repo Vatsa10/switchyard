@@ -86,11 +86,40 @@ const fmtDur = (ms) => { const s = Math.max(0, Math.floor((ms || 0) / 1000)); re
 const fmtK = (n) => n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(n || 0);
 const clock = (ts) => ts ? new Date(ts).toTimeString().slice(0, 5) : '     ';
 const slug = (p) => p.replace(/[^a-zA-Z0-9]/g, '-');
-// Claude Code names a project folder slug(launch cwd); past 200 chars it keeps 200 and appends '-<hash>'.
-function projDir(p) {
-  const s = slug(p), d = path.join(PROJ, s);
-  if (s.length <= 200 || fs.existsSync(d)) return d;
-  try { const hit = fs.readdirSync(PROJ).find((x) => x.startsWith(s.slice(0, 200) + '-')); return hit ? path.join(PROJ, hit) : d; } catch { return d; }
+// Project folders are found by the cwd their transcripts record, never by rebuilding the folder name
+// (Claude Code shortens long names with a hash, and a session started in a subfolder gets its own folder).
+const FOLDERS_FILE = path.join(CACHE, `folders-${crypto.createHash('sha1').update(PROJ).digest('hex').slice(0, 12)}.json`);
+let folderCwd = null, folderScan = { ts: 0, dirs: [] };
+function cwdOf(dir) {
+  let files; try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.jsonl')); } catch { return null; }
+  for (const f of files) {
+    let fd; try { fd = fs.openSync(path.join(dir, f), 'r'); } catch { continue; }
+    const buf = Buffer.alloc(65536), n = fs.readSync(fd, buf, 0, buf.length, 0); fs.closeSync(fd);
+    const m = buf.toString('utf8', 0, n).match(/"cwd":("(?:[^"\\]|\\.)*")/);
+    if (m) try { return JSON.parse(m[1]); } catch {}
+  }
+  return null;
+}
+function projectDirs(roots) {
+  if (Date.now() - folderScan.ts < 5000 && folderScan.key === roots.join('\0')) return folderScan.dirs;
+  if (!folderCwd) { try { folderCwd = JSON.parse(fs.readFileSync(FOLDERS_FILE, 'utf8')); } catch { folderCwd = {}; } }
+  let names; try { names = fs.readdirSync(PROJ); } catch { names = []; }
+  const next = {}, dirs = [];
+  let changed = false;
+  for (const name of names) {
+    const dir = path.join(PROJ, name);
+    let mt; try { const st = fs.statSync(dir); if (!st.isDirectory()) continue; mt = st.mtimeMs; } catch { continue; }
+    let hit = folderCwd[name];
+    if (!hit || hit.mtime !== mt) { hit = { mtime: mt, cwd: cwdOf(dir) }; changed = true; }
+    next[name] = hit;
+    if (hit.cwd && roots.some((r) => hit.cwd === r || hit.cwd.startsWith(r + path.sep))) dirs.push(dir);
+  }
+  if (changed || Object.keys(next).length !== Object.keys(folderCwd).length) {
+    folderCwd = next;
+    try { fs.mkdirSync(CACHE, { recursive: true }); fs.writeFileSync(FOLDERS_FILE + '.tmp', JSON.stringify(next)); fs.renameSync(FOLDERS_FILE + '.tmp', FOLDERS_FILE); } catch {}
+  }
+  folderScan = { ts: Date.now(), key: roots.join('\0'), dirs };
+  return dirs;
 }
 
 // ---------------- git ----------------
@@ -267,8 +296,7 @@ function discover() {
   const roots = wts.length ? wts.map((w) => w.path) : [ROOT];
   const sessions = [];
   const seen = new Set();
-  for (const r of roots) {
-    const dir = projDir(r);
+  for (const dir of projectDirs(roots)) {
     let ents; try { ents = fs.readdirSync(dir); } catch { continue; }
     for (const f of ents) {
       if (!f.endsWith('.jsonl')) continue;
@@ -325,6 +353,7 @@ function computeStatus(n) {
   const now = Date.now(), T = n.T, c = n.call;
   const kidsLive = n.children.some((k) => k.status === 'running' || k.status === 'waiting');
   let st = 'idle';
+  n.inferred = false;
   if (n.kind === 'session') {
     if (T && now - T.mtime < 30e3) st = 'running';
     else if (kidsLive) st = 'waiting';
@@ -339,6 +368,7 @@ function computeStatus(n) {
       if (now - T.mtime < 45e3 || (pending && now - T.mtime < 900e3)) st = kidsLive && now - T.mtime > 15e3 ? 'waiting' : 'running';
       else if (T.lastStop === 'end_turn') st = 'done';
       else if (kidsLive) st = 'waiting';
+      else if (!pending && now - T.mtime > 120e3 && n.parent?.T && n.parent.T.last > (s?.endTs || T.first || Infinity)) { st = 'done'; n.inferred = true; }
     } else if (s && s.result == null) st = 'running';
     else if (s) st = 'running';
   }
@@ -346,7 +376,8 @@ function computeStatus(n) {
   n.start = c?.step.ts || T?.first || null;
   n.end = st === 'done' || st === 'error' || st === 'idle' || st === 'yours' ? (c?.noteTs || c?.step.endTs && !isBgStep(c.step) && c.step.endTs || T?.last || null) : null;
 }
-const icon = (st) => ({ running: O(SPIN[frameNo % 4]), waiting: Y('◷'), done: G('✓'), error: R('✗'), idle: D('○'), yours: B('?') })[st] || D('·');
+const icon = (n) => n.inferred ? D('✓') : ({ running: O(SPIN[frameNo % 4]), waiting: Y('◷'), done: G('✓'), error: R('✗'), idle: D('○'), yours: B('?') })[n.status] || D('·');
+const stLabel = (n) => n.inferred ? 'done (inferred)' : n.status;
 
 // ---------------- merge info ----------------
 let mergeCache = { ts: 0, rows: [] };
@@ -378,7 +409,7 @@ function getSummary(T) {
 }
 function digest(n) {
   const T = n.T, c = n.call, parts = [];
-  parts.push(`Agent: ${n.title} (${c?.type || n.kind})  status: ${n.status}`);
+  parts.push(`Agent: ${n.title} (${c?.type || n.kind})  status: ${stLabel(n)}`);
   parts.push(`Goal:\n${(c?.prompt || T.prompt || T.title || '').slice(0, 1500)}`);
   const td = todosOf(T); if (td) parts.push('Todos:\n' + td.map((t) => `[${t.status}] ${t.content}`).join('\n'));
   if (T.files.size) parts.push('Files changed: ' + [...T.files].map(([f, e]) => `${path.basename(f)} +${e.add} -${e.del}`).join(', '));
@@ -482,8 +513,8 @@ function summaryLines(n, w) {
   if (!n) return [D('No Claude Code sessions found for this repo in the last ' + SINCE_H + 'h.'), D('Projects dir: ' + PROJ)];
   const T = n.T, c = n.call, td = todosOf(T);
   const el = n.start ? fmtDur((n.end || Date.now()) - n.start) : '';
-  L.push(`${icon(n.status)} ${bold(Wh(n.title))}  ${progressBar(td)}`);
-  L.push(D([n.kind === 'session' ? 'main session' : c?.type || 'agent', n.status, '⎇ ' + wtLabel(n.wt), el, T ? `ctx ${fmtK(T.ctx)}` : '', T?.model || ''].filter(Boolean).join(' · ')));
+  L.push(`${icon(n)} ${bold(Wh(n.title))}  ${progressBar(td)}`);
+  L.push(D([n.kind === 'session' ? 'main session' : c?.type || 'agent', stLabel(n), '⎇ ' + wtLabel(n.wt), el, T ? `ctx ${fmtK(T.ctx)}` : '', T?.model || ''].filter(Boolean).join(' · ')));
   const goal = c?.prompt || T?.prompt || (n.kind === 'session' ? T?.steps.find((s) => s.role === 'user')?.text : '') || '';
   section(L, w, 'goal', wrap(goal, w).slice(0, 5).concat(wrap(goal, w).length > 5 ? [D('… (2 trace for full prompt)')] : []));
   if (T) {
@@ -516,7 +547,7 @@ function summaryLines(n, w) {
   if (n.children.length) {
     const cnt = (s) => n.children.filter((k) => k.status === s).length;
     section(L, w, `agents  ${D(n.children.length + ' spawned')}`, [[cnt('running') && O(cnt('running') + ' running'), cnt('waiting') && Y(cnt('waiting') + ' waiting'), cnt('done') && G(cnt('done') + ' done'), cnt('error') && R(cnt('error') + ' failed')].filter(Boolean).join(D(' · '))]
-      .concat(n.children.slice(0, 8).map((k) => `${icon(k.status)} ${k.title} ${D(k.start ? fmtDur((k.end || Date.now()) - k.start) : '')}`)));
+      .concat(n.children.slice(0, 8).map((k) => `${icon(k)} ${k.title} ${D(k.start ? fmtDur((k.end || Date.now()) - k.start) : '')}`)));
   }
   const fin = c && (c.noteText || (c.step.result && !isBgStep(c.step) ? c.step.result : '')) || (n.status === 'done' && T ? T.steps.filter((s) => s.role === 'assistant').at(-1)?.text : '');
   if (fin && (n.status === 'done' || n.status === 'error')) section(L, w, 'result', wrap(fin, w).slice(0, 12));
@@ -784,7 +815,7 @@ function frame(W, H) {
     }
     const el = n.start ? D(' ' + fmtDur((n.end || Date.now()) - n.start)) : '';
     const ind = n.kind === 'session' ? '' : '  '.repeat(Math.max(0, n.depth - 1)) + D('└ ');
-    const ic = n.kind === 'session' ? (n.status === 'running' ? O('●') : n.status === 'yours' ? B('●') : D('●')) : icon(n.status);
+    const ic = n.kind === 'session' ? (n.status === 'running' ? O('●') : n.status === 'yours' ? B('●') : D('●')) : icon(n);
     const label = n.kind === 'session' ? Wh(n.title) : n.title;
     const row = `${ind}${ic} ${label}${n.call?.iso ? P(' ⎇') : ''}${el}`;
     if (n.key === ui.sel) { selRowIdx.i = left.length; left.push(selBg(fit(O('▌') + row, LW))); } else left.push(' ' + row);
@@ -846,7 +877,7 @@ function draw() {
 function tick() { frameNo++; buildTree(); draw(); }
 
 const IS_MAIN = (() => { try { return fs.realpathSync(process.argv[1] || '') === fs.realpathSync(fileURLToPath(import.meta.url)); } catch { return false; } })();
-export { redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projDir, mdTables, humanize, argSummary, fmtDur, slug };
+export { redact, clean, fit, wrap, vlen, strip, newT, ingest, todosOf, isBgLaunch, isBgStep, ctxWindow, projectDirs, computeStatus, mdTables, humanize, argSummary, fmtDur, slug };
 if (IS_MAIN) {
   if (ONCE) {
     buildTree();
